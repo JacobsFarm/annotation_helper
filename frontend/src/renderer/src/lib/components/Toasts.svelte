@@ -11,6 +11,15 @@
         <span class="message">{toast.message}</span>
         {#if toast.detail}<span class="detail mono">{toast.detail}</span>{/if}
       </div>
+      {#if toast.action}
+        <button
+          class="action"
+          onclick={() => {
+            dismissToast(toast.id)
+            toast.action?.run()
+          }}>{toast.action.label}</button
+        >
+      {/if}
       <button
         class="dismiss"
         title={t('common_close')}
@@ -26,16 +35,21 @@
 <style>
   .toasts {
     position: fixed;
-    right: var(--space-4);
-    bottom: var(--space-4);
+    /* Top centre: every corner of the annotate screen holds something you click. */
+    top: 60px;
+    left: 50%;
+    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
+    align-items: center;
+    pointer-events: none;
     gap: var(--space-2);
     z-index: 100;
     max-width: min(420px, calc(100vw - 2rem));
   }
 
   .toast {
+    pointer-events: auto;
     display: flex;
     align-items: flex-start;
     gap: var(--space-3);
@@ -71,6 +85,21 @@
     overflow-wrap: anywhere;
     max-height: 6em;
     overflow: hidden;
+  }
+
+  .action {
+    flex: none;
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--brand);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .action:hover {
+    text-decoration: underline;
   }
 
   .dismiss {

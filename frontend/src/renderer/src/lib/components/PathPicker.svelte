@@ -8,6 +8,7 @@
     placeholder?: string
     /** Pick a file with these filters, or a directory when omitted. */
     filters?: { name: string; extensions: string[] }[]
+    /** On commit, not per keystroke: every call writes the project files to disk. */
     onchange: (value: string) => void
   }
 
@@ -27,7 +28,7 @@
     {value}
     {placeholder}
     spellcheck="false"
-    oninput={(event) => onchange(event.currentTarget.value)}
+    onchange={(event) => onchange(event.currentTarget.value)}
   />
   <Button size="sm" icon="folder" onclick={browse}>{t('common_browse')}</Button>
 </div>

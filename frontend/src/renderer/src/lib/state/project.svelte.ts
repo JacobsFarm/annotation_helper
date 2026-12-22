@@ -8,6 +8,8 @@
 import type { Project, ProjectClass, ProjectFile } from '@shared/project'
 import { DEFAULT_CLASS_COLORS, classColor, nextClassId } from '@shared/project'
 import { api, safeCall } from '../api'
+import { clearAnnotation } from './annotations.svelte'
+import { resetDataset } from './dataset.svelte'
 
 let current = $state<Project | null>(null)
 let activeClass = $state(0)
@@ -61,7 +63,10 @@ export async function createProject(input: {
   return created
 }
 
+/** Back to the start screen. Nothing of this project may linger into the next one. */
 export function closeProject(): void {
+  clearAnnotation()
+  resetDataset()
   current = null
 }
 

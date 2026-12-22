@@ -4,7 +4,7 @@
 
   interface Props {
     /** `cta` is the single highest-visibility action on a screen. Use it once. */
-    variant?: 'default' | 'primary' | 'cta' | 'ghost' | 'danger'
+    variant?: 'default' | 'primary' | 'cta' | 'ghost' | 'danger' | 'destructive'
     size?: 'sm' | 'md'
     icon?: IconName
     disabled?: boolean
@@ -31,6 +31,7 @@
 <button
   {type}
   {title}
+  aria-label={children === undefined ? title : undefined}
   {disabled}
   {onclick}
   class="btn {variant} {size}"
@@ -124,6 +125,18 @@
   .btn.ghost:hover:not(:disabled) {
     background: var(--bg-sunken);
     border-color: var(--border);
+  }
+
+  /* Filled, for the button that carries out what a dialog just asked about. */
+  .btn.destructive {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: var(--white);
+  }
+
+  .btn.destructive:hover:not(:disabled) {
+    background: var(--danger-strong);
+    border-color: var(--danger-strong);
   }
 
   .btn.danger {

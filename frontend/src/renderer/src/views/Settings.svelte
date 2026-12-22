@@ -20,6 +20,7 @@
   import { LOCALES, t, type Locale } from '../lib/i18n/index.svelte'
   import {
     cancelInstall,
+    engineMessage,
     installLog,
     isInstalling,
     packageStatus,
@@ -28,6 +29,7 @@
     restartEngine,
     startInstall
   } from '../lib/state/ai.svelte'
+  import { askConfirm } from '../lib/state/confirm.svelte'
   import {
     addClass,
     classes,
@@ -40,7 +42,7 @@
   import { pushToast } from '../lib/state/toast.svelte'
   import { checkForUpdate, updateStatus } from '../lib/state/update.svelte'
 
-  const SHORTCUTS: { keys: string; label: 'shortcut_next' | 'shortcut_previous' | 'shortcut_save' | 'shortcut_skip' | 'shortcut_delete' | 'shortcut_tool_select' | 'shortcut_tool_box' | 'shortcut_tool_polygon' | 'shortcut_tool_smart' | 'shortcut_tool_erase' | 'shortcut_eraser_size' | 'shortcut_fit' | 'shortcut_background' | 'shortcut_predict' | 'shortcut_undo' | 'shortcut_class' }[] = [
+  const SHORTCUTS: { keys: string; label: 'shortcut_next' | 'shortcut_previous' | 'shortcut_save' | 'shortcut_skip' | 'shortcut_delete' | 'shortcut_tool_select' | 'shortcut_tool_box' | 'shortcut_tool_polygon' | 'shortcut_tool_smart' | 'shortcut_tool_erase' | 'shortcut_eraser_size' | 'shortcut_fit' | 'shortcut_background' | 'shortcut_predict' | 'shortcut_undo' | 'shortcut_redo' | 'shortcut_select_all' | 'shortcut_tool_pan' | 'shortcut_actual' | 'shortcut_class' }[] = [
     { keys: '→ / PageDown', label: 'shortcut_next' },
     { keys: '← / PageUp', label: 'shortcut_previous' },
     { keys: 'Enter / Ctrl+S', label: 'shortcut_save' },
@@ -52,10 +54,14 @@
     { keys: 'S', label: 'shortcut_tool_smart' },
     { keys: 'G', label: 'shortcut_tool_erase' },
     { keys: '[ / ]', label: 'shortcut_eraser_size' },
+    { keys: 'H', label: 'shortcut_tool_pan' },
     { keys: 'F', label: 'shortcut_fit' },
+    { keys: 'Ctrl+0', label: 'shortcut_actual' },
     { keys: 'N', label: 'shortcut_background' },
     { keys: 'E', label: 'shortcut_predict' },
     { keys: 'Ctrl+Z', label: 'shortcut_undo' },
+    { keys: 'Ctrl+Y', label: 'shortcut_redo' },
+    { keys: 'Ctrl+A', label: 'shortcut_select_all' },
     { keys: '1-9', label: 'shortcut_class' }
   ]
 
@@ -101,7 +107,13 @@
    */
   async function empty(): Promise<void> {
     if (!open || !recycle || recycle.files === 0) return
-    if (!window.confirm(t('settings_recycle_confirm', { files: recycle.files }))) return
+    const agreed = await askConfirm({
+      title: t('settings_recycle'),
+      message: t('settings_recycle_confirm', { files: recycle.files }),
+      action: t('settings_recycle_empty_action'),
+      danger: true
+    })
+    if (!agreed) return
     emptying = true
     const result = await safeCall(() => api.files.emptyRecycle(open.root))
     emptying = false
@@ -126,8 +138,18 @@
     if (await addClass(name)) newClassName = ''
   }
 
-  async function deleteClass(id: number): Promise<void> {
-    if (!(await removeClass(id))) pushToast('info', t('settings_class_delete_last'))
+  async function deleteClass(id: number, name: string): Promise<void> {
+    if (classes().length <= 1) {
+      pushToast('info', t('settings_class_delete_last'))
+      return
+    }
+    const agreed = await askConfirm({
+      title: t('settings_class_delete', { name }),
+      message: t('settings_class_delete_confirm'),
+      action: t('common_delete'),
+      danger: true
+    })
+    if (agreed) await removeClass(id)
   }
 </script>
 
@@ -270,7 +292,7 @@
             class="remove"
             title={t('common_delete')}
             aria-label={t('common_delete')}
-            onclick={() => deleteClass(item.id)}
+            onclick={() => deleteClass(item.id, item.name)}
           >
             <Icon name="close" size={14} />
           </button>
@@ -395,7 +417,7 @@
         <p class="muted">{t('settings_python_cpu')}</p>
       {/if}
     {:else}
-      <p class="warn">{t('settings_python_missing')}</p>
+      <p class="warn">{engineMessage()}</p>
     {/if}
   </Section>
 
@@ -456,14 +478,7 @@
 
 <style>
   .page {
-    height: 100%;
-    padding: var(--space-5);
-    max-width: 860px;
-    margin: 0 auto;
-  }
-
-  header {
-    margin-bottom: var(--space-4);
+    --page-width: 860px;
   }
 
   .grid {

@@ -354,10 +354,12 @@ try {
   // browser dragging a picture of it: the box was cut off and stuck to the pointer.
 
   await cdp.send('Page.enable', {})
+  // Marked, because the old page can still answer for a moment after the reload.
+  await evaluate(`window.stale = true`)
   await cdp.send('Page.reload', {})
   const waitFor = async (selector) => {
     for (let i = 0; i < 40; i++) {
-      if (await evaluate(`!!document.querySelector('${selector}')`).catch(() => false)) return
+      if (await evaluate(`!window.stale && !!document.querySelector('${selector}')`).catch(() => false)) return
       await new Promise((r) => setTimeout(r, 250))
     }
     throw new Error(`${selector} never appeared`)
@@ -400,6 +402,46 @@ try {
   await drag(0.1, 0.3)
   check('every drag draws a box, also after a double click', (await drawn()) === shapesBefore + 2)
   check('no drag is taken over by the browser', (await evaluate(`window.lostDrags`)) === 0)
+
+  // --- unsaved work, and moving through the list --------------------------------
+
+  const settle = (ms = 300) => new Promise((r) => setTimeout(r, ms))
+  const press = (key) =>
+    evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`)
+  const openImage = () => evaluate(`document.querySelector('.viewport img').src`)
+
+  const beforeSwitch = await drawn()
+  await evaluate(`document.querySelectorAll('.rail .tab')[1].click()`)
+  await settle()
+  await evaluate(`document.querySelectorAll('.rail .tab')[0].click()`)
+  await waitFor('.viewport img')
+  await settle()
+  check('unsaved shapes survive a look at another screen', (await drawn()) === beforeSwitch)
+
+  // Saved and left in one breath: the late answer to the save must not end up on the
+  // image that is open by then.
+  const saved = await openImage()
+  await press('Enter')
+  await press('ArrowRight')
+  await settle(500)
+  const row = await evaluate(`(() => {
+    const active = document.querySelector('.file.active')
+    return {
+      name: active.querySelector('.filename').textContent,
+      count: Number(active.querySelector('.count')?.textContent ?? 0)
+    }
+  })()`)
+  check('saving and moving on opens the next image', (await openImage()) !== saved)
+  check('the next image shows its own shapes', (await drawn()) === row.count, JSON.stringify(row))
+
+  const beforeFilter = await openImage()
+  await evaluate(`(() => {
+    const search = document.querySelector('.search')
+    search.value = 'matches nothing'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await settle()
+  check('a search that hides the open image leaves it open', (await openImage()) === beforeFilter)
 
   cdp.close()
   const failed = results.filter((r) => !r.ok).length

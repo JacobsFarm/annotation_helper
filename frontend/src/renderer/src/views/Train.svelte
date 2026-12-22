@@ -11,7 +11,7 @@
   import Section from '../lib/components/Section.svelte'
   import PathPicker from '../lib/components/PathPicker.svelte'
   import { t } from '../lib/i18n/index.svelte'
-  import { pythonStatus } from '../lib/state/ai.svelte'
+  import { engineMessage, pythonStatus } from '../lib/state/ai.svelte'
   import { datasetSummary } from '../lib/state/dataset.svelte'
   import { patchProject, project } from '../lib/state/project.svelte'
   import { pushToast } from '../lib/state/toast.svelte'
@@ -69,7 +69,7 @@
   <header><h1>{t('train_title')}</h1></header>
 
   {#if !ready}
-    <p class="warn">{t('settings_python_missing')}</p>
+    <p class="warn">{engineMessage()}</p>
   {/if}
 
   {#if segmenting && gap.boxImages + gap.mixedImages > 0}
@@ -173,17 +173,6 @@
 </div>
 
 <style>
-  .page {
-    height: 100%;
-    padding: var(--space-5);
-    max-width: 1000px;
-    margin: 0 auto;
-  }
-
-  header {
-    margin-bottom: var(--space-4);
-  }
-
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

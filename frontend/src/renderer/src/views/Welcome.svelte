@@ -139,6 +139,7 @@
 
   .choice {
     display: grid;
+    align-content: start;
     justify-items: start;
     gap: var(--space-2);
     padding: var(--space-4);

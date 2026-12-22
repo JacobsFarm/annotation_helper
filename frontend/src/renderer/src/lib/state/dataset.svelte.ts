@@ -28,7 +28,8 @@ const EMPTY: DatasetSummary = {
 
 let entries = $state<DatasetEntry[]>([])
 let summary = $state<DatasetSummary>({ ...EMPTY })
-let index = $state(0)
+/** By name, not by position: the list is filtered and re-sorted around it. */
+let openFile = $state<string | null>(null)
 let filter = $state<DatasetFilter>('all')
 let query = $state('')
 let loading = $state(false)
@@ -61,8 +62,8 @@ export function setSearchQuery(next: string): void {
   query = next
 }
 
-/** The list the sidebar shows. Navigation always walks this, never the raw list. */
-export function visibleEntries(): DatasetEntry[] {
+/** The list the sidebar shows. Derived once: every row and every button reads it. */
+const visible = $derived.by(() => {
   const needle = query.trim().toLowerCase()
   return entries.filter((entry) => {
     if (filter === 'todo' && entry.labelled) return false
@@ -72,36 +73,59 @@ export function visibleEntries(): DatasetEntry[] {
     if (filter === 'polygons' && entry.polygonCount === 0) return false
     return needle === '' || entry.file.toLowerCase().includes(needle)
   })
+})
+
+const position = $derived(visible.findIndex((entry) => entry.file === openFile))
+const opened = $derived(entries.find((entry) => entry.file === openFile) ?? null)
+
+/** Navigation always walks this, never the raw list. */
+export function visibleEntries(): DatasetEntry[] {
+  return visible
 }
 
+/** Where the open image is in the visible list, or -1 when the filter hides it. */
 export function currentIndex(): number {
-  return index
+  return position
 }
 
+/**
+ * The open image. It stays open when the filter or the search hides its row: typing in
+ * a search box should not swap the image, and the work on it, from under you.
+ */
 export function currentEntry(): DatasetEntry | null {
-  return visibleEntries()[index] ?? null
+  return opened
 }
 
 export function total(): number {
-  return visibleEntries().length
-}
-
-export function goTo(next: number): void {
-  const size = visibleEntries().length
-  if (size === 0) {
-    index = 0
-    return
-  }
-  index = Math.min(Math.max(next, 0), size - 1)
+  return visible.length
 }
 
 export function goToFile(file: string): void {
-  const position = visibleEntries().findIndex((e) => e.file === file)
-  if (position >= 0) index = position
+  if (entries.some((entry) => entry.file === file)) openFile = file
+}
+
+/**
+ * The neighbour in the visible list. From a hidden image - one you just saved while
+ * looking at "to do", say - that is the first visible one after or before its place in
+ * the full list, so saving and moving on never skips an image.
+ */
+function neighbour(delta: number): DatasetEntry | null {
+  if (position >= 0) return visible[position + delta] ?? null
+  const from = entries.findIndex((entry) => entry.file === openFile)
+  const shown = new Set(visible)
+  for (let i = from + Math.sign(delta); i >= 0 && i < entries.length; i += Math.sign(delta)) {
+    if (shown.has(entries[i]!)) return entries[i]!
+  }
+  return null
+}
+
+export function canStep(delta: number): boolean {
+  return neighbour(delta) !== null
 }
 
 export function step(delta: number): void {
-  goTo(index + delta)
+  const next = neighbour(delta)
+  if (next) openFile = next.file
 }
 
 export async function loadDataset(root: string): Promise<void> {
@@ -110,11 +134,9 @@ export async function loadDataset(root: string): Promise<void> {
   loading = false
   if (!result) return
 
-  const previous = currentEntry()?.file
   entries = result.entries
   summary = result.summary
-  if (previous) goToFile(previous)
-  else goTo(index)
+  if (!opened) openFile = (visible[0] ?? entries[0])?.file ?? null
 }
 
 /**
@@ -144,7 +166,12 @@ export function markEntry(
         }
       : entry
   )
-  summary = {
+  if (moved && openFile === file) openFile = moved.file
+  summary = summarise()
+}
+
+function summarise(): DatasetSummary {
+  return {
     total: entries.length,
     pending: entries.filter((e) => e.area === 'input').length,
     labelled: entries.filter((e) => e.labelled).length,
@@ -157,12 +184,16 @@ export function markEntry(
 }
 
 export function removeEntry(file: string): void {
+  const next = openFile === file ? (neighbour(1) ?? neighbour(-1)) : opened
   entries = entries.filter((e) => e.file !== file)
-  goTo(index)
+  summary = summarise()
+  openFile = next?.file ?? null
 }
 
 export function resetDataset(): void {
   entries = []
   summary = { ...EMPTY }
-  index = 0
+  openFile = null
+  filter = 'all'
+  query = ''
 }

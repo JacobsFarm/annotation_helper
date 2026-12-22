@@ -25,7 +25,9 @@ file; the arrow keys only move. That matters most with automatic prediction on: 
 through images, look at what the model proposes, and only the ones you accept become
 labels. An image you pass by stays "to do", and a prediction you never accepted leaves
 nothing behind. Leaving work you did *by hand* behind says so in a message, because that
-is the one case where moving on is likely a mistake.
+is the one case where moving on is likely a mistake. Closing the window or switching
+projects asks first. A look at another screen is not leaving: the work is still there when
+you come back, and neither the filters nor the search ever swap the image you have open.
 
 | Tool | Key | |
 |---|---|---|
@@ -38,7 +40,8 @@ is the one case where moving on is likely a mistake.
 
 Other keys: `→`/`←` next and previous image, `Space` moves the image to the recycle bin,
 `N` saves it as a verified background (an empty label file is training data, not a gap),
-`F` fits, `E` predicts, `1`–`9` pick a class and re-class the selection, `Ctrl+Z` undoes.
+`F` fits, `E` predicts, `1`–`9` pick a class and re-class the selection, `Ctrl+Z` undoes,
+`Ctrl+Y` redoes and `Ctrl+A` selects every shape, to move or re-class them together.
 Settings lists them all.
 
 ### Boxes and masks, kept apart
@@ -87,7 +90,7 @@ and segments the crop — the most useful of the three for small objects.
 
 The switch under the button predicts automatically as soon as an image without labels
 opens, which turns annotating into one review pass. Predicted shapes are marked as such,
-can be removed in one click, and — like everything else — are only written when you save.
+can be removed in one click until you correct or re-class one, which makes it yours, and — like everything else — are only written when you save.
 
 ## Requirements
 

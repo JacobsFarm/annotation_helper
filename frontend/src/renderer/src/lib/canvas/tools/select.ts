@@ -3,7 +3,7 @@
  *
  * Interaction summary, which is also what the hint line says:
  *   click             select the topmost shape under the cursor
- *   drag              move the selected shape
+ *   drag              move the shape, or the whole selection when it is part of one
  *   drag a handle     resize a box, or move a polygon vertex
  *   drag a midpoint   insert a vertex there and place it in the same gesture
  *   alt-click edge    insert a vertex under the pointer
@@ -15,13 +15,16 @@
  * runs vertex first, then midpoint, then edge, then the shape body, so the small target
  * always wins over the large one underneath it.
  *
- * A drag pushes one history entry when it starts, not one per pointer move, so undo
- * steps back over a whole gesture.
+ * A drag pushes one history entry when it starts moving, not one per pointer move, so
+ * undo steps back over a whole gesture. A click that moves nothing pushes none, and until
+ * the pointer has travelled a few pixels it is still a click: selecting a shape must not
+ * nudge it.
  */
 
 import { distance, distanceToSegment } from '@shared/geometry'
 import {
   normaliseBox,
+  shapeBounds,
   shapeContains,
   translateShape,
   type PolygonShape,
@@ -40,14 +43,26 @@ import { tolerance, type Tool, type ToolEvent } from './types'
 export type BoxHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 
 type Drag =
-  | { mode: 'move'; id: string; from: { x: number; y: number }; original: Shape }
+  | { mode: 'move'; id: string; originals: Shape[] }
   | { mode: 'resize'; id: string; handle: BoxHandle; original: Shape }
   | { mode: 'vertex'; id: string; index: number }
+
+/** Screen pixels the pointer has to travel before a press becomes a drag. */
+const DRAG_THRESHOLD_PX = 3
 
 /** Two vertices closer than this after a drag are the same vertex. In image pixels. */
 const MERGE_DISTANCE = 0.75
 
 let drag: Drag | null = null
+let pressedAt = { x: 0, y: 0 }
+/** Whether this gesture has started changing things, and so has its history entry. */
+let moving = false
+
+function startDrag(next: Drag, event: ToolEvent, alreadyRecorded = false): void {
+  drag = next
+  pressedAt = { x: event.point.x, y: event.point.y }
+  moving = alreadyRecorded
+}
 
 export const selectTool: Tool = {
   id: 'select',
@@ -73,8 +88,7 @@ export const selectTool: Tool = {
       if (active.kind === 'box') {
         const handle = handleAt(active, event.point, slack)
         if (handle) {
-          beginHistoryStep()
-          drag = { mode: 'resize', id: active.id, handle, original: active }
+          startDrag({ mode: 'resize', id: active.id, handle, original: active }, event)
           return
         }
       } else {
@@ -84,8 +98,7 @@ export const selectTool: Tool = {
             deleteVertex(active, vertex)
             return
           }
-          beginHistoryStep()
-          drag = { mode: 'vertex', id: active.id, index: vertex }
+          startDrag({ mode: 'vertex', id: active.id, index: vertex }, event)
           return
         }
 
@@ -96,14 +109,16 @@ export const selectTool: Tool = {
           const edge = active.points[midpoint]!
           const next = active.points[(midpoint + 1) % active.points.length]!
           const at = { x: (edge[0] + next[0]) / 2, y: (edge[1] + next[1]) / 2 }
-          drag = { mode: 'vertex', id: active.id, index: insertVertex(active, midpoint, at) }
+          const index = insertVertex(active, midpoint, at)
+          startDrag({ mode: 'vertex', id: active.id, index }, event, true)
           setHandleHover({ kind: 'vertex', index: midpoint + 1 })
           return
         }
         if (event.altKey) {
           const edge = edgeAt(active, event.point, slack)
           if (edge >= 0) {
-            drag = { mode: 'vertex', id: active.id, index: insertVertex(active, edge, event.point) }
+            const index = insertVertex(active, edge, event.point)
+            startDrag({ mode: 'vertex', id: active.id, index }, event, true)
             setHandleHover({ kind: 'vertex', index: edge + 1 })
             return
           }
@@ -117,9 +132,15 @@ export const selectTool: Tool = {
       select(null)
       return
     }
-    select(hit.id, event.shiftKey)
-    beginHistoryStep()
-    drag = { mode: 'move', id: hit.id, from: { x: event.point.x, y: event.point.y }, original: hit }
+    // Pressing on one of several selected shapes keeps them together, for a drag; if it
+    // turns out to be a click, the release narrows the selection to this one.
+    if (event.shiftKey || !selectedIds().includes(hit.id)) select(hit.id, event.shiftKey)
+    const picked = selectedIds()
+    if (!picked.includes(hit.id)) return // a shift-click that took it out of the selection
+    startDrag(
+      { mode: 'move', id: hit.id, originals: list.filter((s) => picked.includes(s.id)) },
+      event
+    )
   },
 
   onPointerMove(event: ToolEvent) {
@@ -130,13 +151,22 @@ export const selectTool: Tool = {
       return
     }
 
+    if (!moving) {
+      if (distance(pressedAt, event.point) * event.scale < DRAG_THRESHOLD_PX) return
+      moving = true
+      beginHistoryStep()
+    }
+
     if (gesture.mode === 'move') {
-      const moved = translateShape(
-        gesture.original,
-        event.point.x - gesture.from.x,
-        event.point.y - gesture.from.y
+      const { dx, dy } = keepInside(
+        gesture.originals,
+        event.point.x - pressedAt.x,
+        event.point.y - pressedAt.y,
+        event.image
       )
-      updateShape(gesture.id, moved, false)
+      for (const original of gesture.originals) {
+        updateShape(original.id, translateShape(original, dx, dy), false)
+      }
       return
     }
 
@@ -162,10 +192,14 @@ export const selectTool: Tool = {
     }
   },
 
-  onPointerUp() {
+  onPointerUp(event: ToolEvent) {
     const gesture = drag
     drag = null
     if (!gesture) return
+    if (!moving) {
+      if (gesture.mode === 'move' && !event.shiftKey) select(gesture.id)
+      return
+    }
     const shape = shapes().find((s) => s.id === gesture.id)
 
     // Normalise once at the end so a box dragged inside-out still stores top-left first.
@@ -191,23 +225,55 @@ export const selectTool: Tool = {
 }
 
 /**
- * Light up whatever the pointer would grab. Only the selected polygon has handles, so
- * everything else clears the hover rather than leaving a stale dot highlighted.
+ * Light up whatever the pointer would grab, and let the cursor say what a drag would do
+ * there. Same order as the hit test in `onPointerDown`, so it never promises another grab.
  */
 function updateHover(event: ToolEvent): void {
   const active = shapes().find((s) => s.id === selectedIds()[0])
+  const slack = tolerance(event.scale)
+  const overShape = shapes().some((shape) => shapeContains(shape, event.point))
+  const body = overShape ? ({ kind: 'body', index: 0 } as const) : null
+
   if (active?.kind !== 'polygon') {
-    setHandleHover(null)
+    const handle = active ? handleAt(active, event.point, slack) : null
+    setHandleHover(handle ? { kind: 'handle', index: HANDLE_ORDER.indexOf(handle) } : body)
     return
   }
-  const slack = tolerance(event.scale)
   const vertex = vertexAt(active, event.point, slack)
   if (vertex >= 0) {
     setHandleHover({ kind: 'vertex', index: vertex })
     return
   }
   const midpoint = midpointAt(active, event.point, slack)
-  setHandleHover(midpoint >= 0 ? { kind: 'edge', index: midpoint } : null)
+  setHandleHover(midpoint >= 0 ? { kind: 'edge', index: midpoint } : body)
+}
+
+const HANDLE_ORDER: BoxHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+
+/** The resize cursor for a handle, by its place in `boxHandles`. */
+export function handleCursor(index: number): string {
+  return ['nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize'][index % 4]!
+}
+
+/**
+ * Stop a move at the edge of the image. Without this every point past the edge would be
+ * clamped on its own, and pushing a shape against the side would squash it.
+ */
+function keepInside(
+  moved: Shape[],
+  dx: number,
+  dy: number,
+  image: { width: number; height: number }
+): { dx: number; dy: number } {
+  const bounds = moved.map(shapeBounds)
+  const left = Math.min(...bounds.map((b) => b.x1))
+  const top = Math.min(...bounds.map((b) => b.y1))
+  const right = Math.max(...bounds.map((b) => b.x2))
+  const bottom = Math.max(...bounds.map((b) => b.y2))
+  return {
+    dx: Math.max(-left, Math.min(dx, image.width - right)),
+    dy: Math.max(-top, Math.min(dy, image.height - bottom))
+  }
 }
 
 // --- hit testing ------------------------------------------------------------

@@ -85,8 +85,14 @@ export function annotationGeneration(): number {
 
 // --- loading ----------------------------------------------------------------
 
+let loadSeq = 0
+
 export async function loadAnnotation(root: string, file: string): Promise<void> {
+  const seq = ++loadSeq
   const loaded = await safeCall(() => api.labels.read({ root, file }))
+  // Holding an arrow key down asks for many images at once, and the answers need not
+  // arrive in order. Only the last image asked for is the one on screen.
+  if (seq !== loadSeq) return
   annotation = loaded
   selected = []
   dirty = false
@@ -97,6 +103,7 @@ export async function loadAnnotation(root: string, file: string): Promise<void> 
 }
 
 export function clearAnnotation(): void {
+  loadSeq += 1 // a load still under way belongs to what is being cleared
   annotation = null
   selected = []
   dirty = false
@@ -137,11 +144,15 @@ export function addShape(shape: Shape): void {
   selected = [clamped.id]
 }
 
+/**
+ * Only the tools call this, so a changed shape is one somebody looked at: it stops being
+ * a prediction, and "remove predictions" no longer sweeps the correction away.
+ */
 export function updateShape(id: string, patch: Partial<Shape>, record = true): void {
   if (!annotation) return
   const next = annotation.shapes.map((shape) =>
     shape.id === id
-      ? clampShape({ ...shape, ...patch } as Shape, annotation!.width, annotation!.height)
+      ? clampShape({ ...shape, ...patch, source: 'manual' } as Shape, annotation!.width, annotation!.height)
       : shape
   )
   mutate(next, record)
@@ -182,7 +193,9 @@ export function addPredicted(predicted: Shape[]): void {
 export function setClassOfSelected(classId: number): void {
   if (!annotation || selected.length === 0) return
   mutate(
-    annotation.shapes.map((s) => (selected.includes(s.id) ? { ...s, classId } : s))
+    annotation.shapes.map((s) =>
+      selected.includes(s.id) ? { ...s, classId, source: 'manual' } : s
+    )
   )
 }
 
@@ -230,19 +243,44 @@ export function redo(): void {
  * during the move would otherwise leave this pointing at a file that no longer exists.
  */
 export async function saveAnnotation(root: string, quiet = false): Promise<boolean> {
-  if (!annotation) return false
-  const was = annotation.imageFile
+  // One write at a time, and never a dropped one: pressing Enter on the next image while
+  // the previous is still being copied waits its turn.
+  const wanted = generation
+  while (saving) await inFlight
+  if (!annotation || generation !== wanted) return false
+  const write = writeAnnotation(root, annotation, quiet)
+  inFlight = write
+  return write
+}
+
+let inFlight: Promise<unknown> = Promise.resolve()
+
+async function writeAnnotation(
+  root: string,
+  written: ImageAnnotation,
+  quiet: boolean
+): Promise<boolean> {
+  const was = written.imageFile
+  const asked = generation
   saving = true
   const result = await safeCall(() =>
-    api.labels.write({ root, annotation: { ...annotation!, reviewed: true } })
+    api.labels.write({ root, annotation: { ...written, reviewed: true } })
   )
   saving = false
   if (!result) return false
 
-  dirty = false
-  touched = false
-  annotation = { ...annotation, imageFile: result.imageFile, reviewed: true }
-  markEntry(was, countShapeKinds(annotation.shapes), {
+  // Copying an image out of the inbox takes a moment, and the next one may be open by
+  // now. The file that was written gets its row updated either way; the annotation on
+  // screen is only touched when it is still the same one.
+  if (annotation && generation === asked) {
+    // Edits made while the write was under way are not in the file yet.
+    if (annotation.shapes === written.shapes) {
+      dirty = false
+      touched = false
+    }
+    annotation = { ...annotation, imageFile: result.imageFile, reviewed: true }
+  }
+  markEntry(was, countShapeKinds(written.shapes), {
     file: result.imageFile,
     area: result.area,
     url: result.url

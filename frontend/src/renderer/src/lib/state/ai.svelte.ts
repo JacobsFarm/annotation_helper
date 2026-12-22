@@ -32,6 +32,12 @@ export function canPredict(): boolean {
   return status.available && status.capabilities?.predict === true
 }
 
+/** Why the engine cannot be used right now. Still starting is not the same as missing. */
+export function engineMessage(): string {
+  const starting = status.reason === 'not_started' || status.reason === 'restarting'
+  return starting ? t('settings_python_starting') : t('settings_python_missing')
+}
+
 export function isPredicting(): boolean {
   return running
 }

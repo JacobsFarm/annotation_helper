@@ -39,6 +39,14 @@
     {#if shape.kind === 'box'}
       {@const box = normaliseBox(shape)}
       <rect
+        class="halo"
+        x={box.x1}
+        y={box.y1}
+        width={box.x2 - box.x1}
+        height={box.y2 - box.y1}
+        stroke-width={stroke * 2}
+      />
+      <rect
         x={box.x1}
         y={box.y1}
         width={box.x2 - box.x1}
@@ -51,6 +59,7 @@
         </text>
       {/if}
     {:else}
+      <polygon class="halo" points={polygonPoints(shape.points)} stroke-width={stroke * 2} />
       <polygon points={polygonPoints(shape.points)} stroke-width={stroke} />
       {#if showLabels && shape.points[0]}
         <text
@@ -77,20 +86,34 @@
      check?" is answerable at a glance. */
   .shape.predicted rect,
   .shape.predicted polygon {
-    stroke-dasharray: 6 4;
+    stroke-dasharray: calc(6px / var(--scale)) calc(4px / var(--scale));
     fill-opacity: 0.06;
   }
 
-  .shape.selected rect,
-  .shape.selected polygon {
+  /* A light edge under the coloured one. A class colour is chosen without knowing the
+     photo, and a green outline on grass is otherwise not there at all. */
+  .shape .halo,
+  .shape.predicted .halo,
+  .shape.selected .halo {
+    fill: none;
+    stroke: var(--white);
+    stroke-opacity: 0.6;
+    stroke-dasharray: none;
+  }
+
+  .shape.selected rect:not(.halo),
+  .shape.selected polygon:not(.halo) {
     fill-opacity: 0.24;
     stroke: var(--selection);
   }
 
   .shape text {
-    fill: var(--shape-colour);
+    /* White on dark whatever the class or the theme: it sits on a photo, not on the UI. */
+    fill: var(--white);
     paint-order: stroke;
-    stroke: var(--bg-canvas);
+    stroke: var(--ink-deep);
+    stroke-opacity: 0.75;
+    stroke-linejoin: round;
     stroke-width: 0.25em;
     font-family: var(--font-body);
     font-weight: 600;

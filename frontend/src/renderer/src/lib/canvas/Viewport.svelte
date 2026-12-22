@@ -11,6 +11,7 @@
   import type { PolygonShape, Shape } from '@shared/shapes'
   import { toolById } from './tools'
   import { eraserRadius } from './tools/erase'
+  import { handleCursor } from './tools/select'
   import ShapeLayer from './ShapeLayer.svelte'
   import Overlay from './Overlay.svelte'
   import {
@@ -63,12 +64,14 @@
   )
   const hover = $derived(handleHover())
   const cursor = $derived.by(() => {
-    if (panning || activeTool() === 'pan') return 'grabbing'
+    if (panning) return 'grabbing'
     // The cursor says which of the two dots is under it: grab an existing vertex, or
     // pull a new one out of an edge midpoint.
     if (hover?.kind === 'vertex') return 'grab'
     if (hover?.kind === 'edge') return 'copy'
     if (hover?.kind === 'close') return 'pointer'
+    if (hover?.kind === 'handle') return handleCursor(hover.index)
+    if (hover?.kind === 'body') return 'move'
     return tool.cursor
   })
 
@@ -192,6 +195,7 @@
 >
   <div
     class="stage"
+    style:--scale={view.scale}
     style:width="{width}px"
     style:height="{height}px"
     style:transform="translate({view.offsetX}px, {view.offsetY}px) scale({view.scale})"

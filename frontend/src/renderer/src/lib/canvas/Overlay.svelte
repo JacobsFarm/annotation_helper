@@ -189,7 +189,7 @@
   .crosshair line {
     stroke: var(--selection);
     stroke-opacity: 0.35;
-    stroke-dasharray: 4 4;
+    stroke-dasharray: calc(4px / var(--scale));
   }
 
   .ghost {
@@ -209,7 +209,7 @@
     fill: var(--brand);
     fill-opacity: 0.28;
     stroke: var(--brand);
-    stroke-dasharray: 6 3;
+    stroke-dasharray: calc(6px / var(--scale)) calc(3px / var(--scale));
   }
 
   .smart-click {
@@ -230,7 +230,7 @@
     fill: var(--selection);
     fill-opacity: 0.1;
     stroke: var(--selection);
-    stroke-dasharray: 5 3;
+    stroke-dasharray: calc(5px / var(--scale)) calc(3px / var(--scale));
   }
 
   polyline.draft {

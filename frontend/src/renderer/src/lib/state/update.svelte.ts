@@ -9,6 +9,7 @@ import type { UpdateStatus } from '@shared/ipc'
 import { api, safeCall } from '../api'
 import { t } from '../i18n/index.svelte'
 import { hasManualEdits } from './annotations.svelte'
+import { askConfirm } from './confirm.svelte'
 
 let status = $state<UpdateStatus>({
   phase: 'unsupported',
@@ -19,6 +20,13 @@ let status = $state<UpdateStatus>({
 })
 /** "Later" hides the bar for this version until the next start. Settings still has it. */
 let dismissed = $state<string | null>(null)
+
+/** Set once a restart is agreed to, so closing the window does not ask a second time. */
+let restarting = false
+
+export function isRestarting(): boolean {
+  return restarting
+}
 
 export function updateStatus(): UpdateStatus {
   return status
@@ -55,7 +63,13 @@ export async function downloadUpdate(): Promise<void> {
 }
 
 export async function installUpdate(): Promise<void> {
-  const question = hasManualEdits() ? t('update_confirm_unsaved') : t('update_confirm')
-  if (!window.confirm(question)) return
-  await safeCall(() => api.update.install())
+  const agreed = await askConfirm({
+    title: t('update_title'),
+    message: hasManualEdits() ? t('update_confirm_unsaved') : t('update_confirm'),
+    action: t('update_restart'),
+    danger: hasManualEdits()
+  })
+  if (!agreed) return
+  restarting = true
+  if ((await safeCall(() => api.update.install())) === null) restarting = false
 }

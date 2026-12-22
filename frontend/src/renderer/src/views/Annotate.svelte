@@ -5,12 +5,12 @@
    * Everything here is arrangement. The drawing logic lives in `lib/canvas`, the data in
    * `lib/state`, and this file only wires keys and buttons to them.
    */
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import Button from '../lib/components/Button.svelte'
   import Icon from '../lib/components/Icon.svelte'
   import Viewport from '../lib/canvas/Viewport.svelte'
   import { toolById } from '../lib/canvas/tools'
-  import { t } from '../lib/i18n/index.svelte'
+  import { t, type MessageKey } from '../lib/i18n/index.svelte'
   import { api, safeCall } from '../lib/api'
   import {
     canRedo,
@@ -28,6 +28,7 @@
     saveAnnotation,
     saveAsBackground,
     select,
+    selectAll,
     selectedIds,
     setClassOfSelected,
     shapes,
@@ -36,14 +37,20 @@
   import {
     cancelPredict,
     canPredict,
+    engineMessage,
     isPredicting,
     predictCurrent,
     predictProgress
   } from '../lib/state/ai.svelte'
+  import { askConfirm, isConfirming } from '../lib/state/confirm.svelte'
   import {
+    canStep,
     currentEntry,
     currentIndex,
     datasetFilter,
+    datasetSummary,
+    goToFile,
+    isLoading,
     loadDataset,
     removeEntry,
     searchQuery,
@@ -52,13 +59,12 @@
     step,
     total,
     visibleEntries,
-    goTo,
     type DatasetFilter
   } from '../lib/state/dataset.svelte'
   import { activeClassId, classes, colorFor, nameFor, project } from '../lib/state/project.svelte'
   import { setActiveClass } from '../lib/state/project.svelte'
   import { settings, updateSettings } from '../lib/state/settings.svelte'
-  import { pushToast } from '../lib/state/toast.svelte'
+  import { dismissToast, pushToast } from '../lib/state/toast.svelte'
   import {
     activeTool,
     clearSmart,
@@ -109,42 +115,72 @@
   const TOOL_BUTTONS: {
     id: ToolId
     icon: 'select' | 'box' | 'polygon' | 'pan' | 'eraser' | 'magic'
-    label: string
+    label: MessageKey
+    key: string
     /** Needs the Python engine, so it says so instead of doing nothing when pressed. */
     needsAi?: boolean
   }[] = [
-    { id: 'select', icon: 'select', label: 'annotate_tool_select' },
-    { id: 'box', icon: 'box', label: 'annotate_tool_box' },
-    { id: 'polygon', icon: 'polygon', label: 'annotate_tool_polygon' },
-    { id: 'smart', icon: 'magic', label: 'annotate_tool_smart', needsAi: true },
-    { id: 'erase', icon: 'eraser', label: 'annotate_tool_erase' },
-    { id: 'pan', icon: 'pan', label: 'annotate_tool_pan' }
+    { id: 'select', icon: 'select', label: 'annotate_tool_select', key: 'V' },
+    { id: 'box', icon: 'box', label: 'annotate_tool_box', key: 'B' },
+    { id: 'polygon', icon: 'polygon', label: 'annotate_tool_polygon', key: 'P' },
+    { id: 'smart', icon: 'magic', label: 'annotate_tool_smart', key: 'S', needsAi: true },
+    { id: 'erase', icon: 'eraser', label: 'annotate_tool_erase', key: 'G' },
+    { id: 'pan', icon: 'pan', label: 'annotate_tool_pan', key: 'H' }
   ]
 
-  let lastLoaded = $state<string | null>(null)
+  let lastLoaded: string | null = null
+  let fileList = $state<HTMLUListElement | null>(null)
   let eraserPanel = $state(false)
 
   const entry = $derived(currentEntry())
   const annotation = $derived(current())
   const projectRoot = $derived(project()?.root ?? '')
+  const summary = $derived(datasetSummary())
+  const labelledPct = $derived(summary.total > 0 ? (summary.labelled / summary.total) * 100 : 0)
+  /**
+   * The label file on screen belongs to the image on screen. Not so for the moment
+   * between opening an image and its labels arriving, and a save in that moment would
+   * mark the *previous* image as done.
+   */
+  const ready = $derived(annotation !== null && annotation.imageFile === entry?.file)
 
   onMount(() => {
     const open = project()
     if (open) void loadDataset(open.root)
-    return () => clearAnnotation()
+    // A look at another screen is not leaving the image: unsaved work is kept, and is
+    // still there on the way back. Without any, the label file is simply read again.
+    return () => {
+      if (!isDirty()) clearAnnotation()
+    }
   })
 
-  // Load the label file whenever a different image becomes current. Guarded on the file
-  // name so the effect cannot re-trigger itself.
+  // Load the label file whenever a different image becomes current, however it did: keys,
+  // a click in the list, a refresh. So this is also the one place that can say work was
+  // left behind. Everything but the entry is untracked, or it would re-trigger itself.
   $effect(() => {
     const file = entry?.file ?? null
     if (file === lastLoaded) return
+    const previous = lastLoaded
     lastLoaded = file
+    untrack(() => open(file, previous))
+  })
+
+  function open(file: string | null, previous: string | null): void {
+    // Already loaded: back from another screen, or a save renamed the image on its way
+    // out of the inbox. Reading it again would throw the undo history away.
+    if (file && current()?.imageFile === file) return
+    if (hasManualEdits()) pushToast('info', t('annotate_left_unsaved'), previous ?? undefined)
     // Whatever was half-drawn belonged to the image you just left, including a smart
     // selection whose clicks point at pixels that are no longer there.
     resetDraft()
     if (projectRoot && file) void loadAnnotation(projectRoot, file)
     else clearAnnotation()
+  }
+
+  // Keep the open image in sight while the arrow keys walk through a long list.
+  $effect(() => {
+    if (currentIndex() < 0) return
+    fileList?.querySelector('.file.active')?.scrollIntoView({ block: 'nearest' })
   })
 
   /**
@@ -179,35 +215,70 @@
    * your back - which is the whole point of predicting on load: you look, and you accept
    * what is worth accepting.
    *
-   * Work you did by hand is a different matter, so leaving that behind says so out loud.
+   * Work you did by hand is a different matter, so leaving that behind says so out loud,
+   * in `open` above.
    * A prediction you never touched is not work, and stays quiet.
    */
   function navigate(delta: number): void {
-    if (hasManualEdits()) pushToast('info', t('annotate_left_unsaved'), entry?.file)
     step(delta)
   }
 
   async function save(): Promise<void> {
-    if (projectRoot) await saveAnnotation(projectRoot)
+    if (projectRoot && ready && (await saveAnnotation(projectRoot))) forgetTrashToast()
   }
 
   async function markBackground(): Promise<void> {
-    if (projectRoot) await saveAsBackground(projectRoot)
+    if (projectRoot && ready && (await saveAsBackground(projectRoot))) forgetTrashToast()
   }
 
   /**
    * Move the current image to the project recycle bin. The button asks first; the space
-   * bar does not, because a confirm dialog on every skip would defeat the shortcut. The
-   * recycle bin keeps the file, and the dataset screen can undo the move.
+   * bar does not, because a confirm dialog on every skip would defeat the shortcut. Both
+   * offer to take it back; later on, the dataset screen still can.
    */
   async function trashCurrent(confirmFirst = true): Promise<void> {
     if (!entry || !projectRoot) return
-    const { file, area } = entry
-    if (confirmFirst && !window.confirm(t('annotate_delete_confirm'))) return
-    const result = await safeCall(() => api.files.trash({ root: projectRoot, file, area }))
+    const { file, area, labelled } = entry
+    const root = projectRoot
+    if (confirmFirst) {
+      const agreed = await askConfirm({
+        title: file,
+        message: t('annotate_delete_confirm'),
+        action: t('annotate_delete_action'),
+        danger: true
+      })
+      if (!agreed) return
+    }
+    const result = await safeCall(() => api.files.trash({ root: root, file, area }))
     if (!result) return
+    // Thrown away on purpose, so there is no unsaved work to warn about.
+    if (current()?.imageFile === file) clearAnnotation()
     removeEntry(file)
-    if (!confirmFirst) pushToast('info', t('annotate_skipped'), file)
+    trashToast = pushToast('info', t('annotate_skipped'), file, {
+      label: t('common_undo'),
+      run: () => void untrash(root, file, labelled ? 2 : 1)
+    })
+  }
+
+  let trashToast: number | null = null
+
+  /**
+   * Taking it back undoes the newest file operations, so the offer has to go as soon as
+   * there is a newer one: saving can move an image out of the inbox.
+   */
+  function forgetTrashToast(): void {
+    if (trashToast !== null) dismissToast(trashToast)
+    trashToast = null
+  }
+
+  /** The image and its label file went into the bin as two operations, label last. */
+  async function untrash(root: string, file: string, operations: number): Promise<void> {
+    for (let i = 0; i < operations; i++) {
+      if (!(await safeCall(() => api.files.undo(root)))) return
+    }
+    if (project()?.root !== root) return
+    await loadDataset(root)
+    goToFile(file)
   }
 
   /** The inbox, so dropping images in is one click rather than a path to remember. */
@@ -217,7 +288,7 @@
   }
 
   async function predict(): Promise<void> {
-    if (entry) await predictCurrent(entry.file)
+    if (entry && ready) await predictCurrent(entry.file)
   }
 
   function refit(): void {
@@ -236,9 +307,35 @@
     setActiveTool(id)
   }
 
+  /**
+   * Whether the focused control needs this key itself. A text field needs all of them; a
+   * switch only the space bar and a slider only the arrows, and flipping one of those
+   * must not leave the rest of the shortcuts dead.
+   */
+  function keepsKey(target: HTMLElement, key: string): boolean {
+    if (target.matches('input[type="checkbox"]')) return key === ' '
+    if (target.matches('input[type="range"]')) return /^(Arrow|Page|Home|End)/.test(key)
+    return target.matches('input, textarea, select')
+  }
+
+  /**
+   * A button clicked with the mouse gives the keyboard back. It would otherwise keep the
+   * focus, and Enter would press it again instead of saving. `detail` is 0 for a click
+   * that came from the keyboard, and there the focus has to stay where it is.
+   */
+  function releaseFocus(event: MouseEvent): void {
+    if (event.detail === 0 || isConfirming()) return
+    const button = (event.target as Element | null)?.closest('button')
+    if (button && button === document.activeElement) button.blur()
+  }
+
   function onKeyDown(event: KeyboardEvent): void {
+    if (isConfirming()) return
     const target = event.target as HTMLElement | null
-    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
+    if (target && keepsKey(target, event.key)) {
+      if (event.key === 'Escape') target.blur()
+      return
+    }
 
     // A focused button already answers to Enter and space with its own click. Leaving
     // those two alone there stops one keypress from both pressing a button and saving.
@@ -251,15 +348,23 @@
     }
 
     const ctrl = event.ctrlKey || event.metaKey
-    if (ctrl && event.key.toLowerCase() === 's') {
+    // Lower case, so caps lock does not switch every shortcut off.
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+    if (ctrl && key === 's') {
       event.preventDefault()
       void save()
       return
     }
-    if (ctrl && event.key.toLowerCase() === 'z') {
+    if (ctrl && (key === 'z' || key === 'y')) {
       event.preventDefault()
-      if (event.shiftKey) redo()
+      if (event.shiftKey || key === 'y') redo()
       else undo()
+      return
+    }
+    if (ctrl && key === 'a') {
+      event.preventDefault()
+      pickTool('select')
+      selectAll()
       return
     }
     if (ctrl && event.key === '0') {
@@ -269,7 +374,7 @@
     }
     if (ctrl) return
 
-    switch (event.key) {
+    switch (key) {
       case 'ArrowRight':
       case 'PageDown':
         navigate(1)
@@ -342,7 +447,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeyDown} />
+<svelte:window onkeydown={onKeyDown} onclick={releaseFocus} />
 
 <div class="annotate">
   <!-- image list -->
@@ -366,6 +471,14 @@
         />
       </div>
     </div>
+    {#if summary.total > 0}
+      <div class="overall">
+        <div class="progress"><div class="bar" style:width="{labelledPct}%"></div></div>
+        <span class="muted">
+          {t('annotate_progress', { done: summary.labelled, total: summary.total })}
+        </span>
+      </div>
+    {/if}
     <div class="filters">
       {#each FILTERS as id (id)}
         <button class="chip" class:active={datasetFilter() === id} onclick={() => setFilter(id)}>
@@ -380,13 +493,13 @@
       value={searchQuery()}
       oninput={(event) => setSearchQuery(event.currentTarget.value)}
     />
-    <ul class="scroll files">
+    <ul class="scroll files" bind:this={fileList}>
       {#each visibleEntries() as item, index (item.file)}
         <li>
-          <button class="file" class:active={index === currentIndex()} onclick={() => goTo(index)}>
+          <button class="file" class:active={index === currentIndex()} onclick={() => goToFile(item.file)}>
             <span class="dot" class:done={item.labelled} class:background={item.labelled && item.shapeCount === 0}
             ></span>
-            <span class="filename">{item.file}</span>
+            <span class="filename" title={item.file}>{item.file}</span>
             {#if item.area === 'input'}
               <span class="badge" title={t('annotate_pending_hint')}>{t('annotate_pending')}</span>
             {/if}
@@ -395,14 +508,27 @@
                 {t(KIND_LABELS[item.kind])}
               </span>
             {/if}
-            <span class="count muted">{item.shapeCount}</span>
+            {#if item.labelled}<span class="count muted">{item.shapeCount}</span>{/if}
           </button>
         </li>
       {:else}
         <li class="empty">
-          <p>{t('annotate_no_images')}</p>
-          <p class="muted">{t('annotate_no_images_hint')}</p>
-          <Button size="sm" icon="folder" onclick={openInbox}>{t('annotate_open_input')}</Button>
+          {#if isLoading()}
+            <p class="muted">{t('common_loading')}</p>
+          {:else if summary.total > 0}
+            <p class="muted">{t('annotate_no_match')}</p>
+            <Button
+              size="sm"
+              onclick={() => {
+                setFilter('all')
+                setSearchQuery('')
+              }}>{t('annotate_no_match_reset')}</Button
+            >
+          {:else}
+            <p>{t('annotate_no_images')}</p>
+            <p class="muted">{t('annotate_no_images_hint')}</p>
+            <Button size="sm" icon="folder" onclick={openInbox}>{t('annotate_open_input')}</Button>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -417,7 +543,9 @@
             size="sm"
             variant="ghost"
             icon={button.icon}
-            title={t(button.label as never)}
+            title={button.needsAi && !canPredict()
+              ? engineMessage()
+              : `${t(button.label)} (${button.key})`}
             active={activeTool() === button.id}
             disabled={button.needsAi === true && !canPredict()}
             onclick={() => pickTool(button.id, true)}
@@ -428,45 +556,45 @@
       <div class="group">
         <Button size="sm" variant="ghost" icon="zoomOut" title={t('annotate_zoom_out')} onclick={() => zoomStep(-1)} />
         <Button size="sm" variant="ghost" icon="zoomIn" title={t('annotate_zoom_in')} onclick={() => zoomStep(1)} />
-        <Button size="sm" variant="ghost" icon="fit" title={t('annotate_zoom_fit')} onclick={refit} />
+        <Button size="sm" variant="ghost" icon="fit" title="{t('annotate_zoom_fit')} (F)" onclick={refit} />
       </div>
 
       <div class="group">
-        <Button size="sm" variant="ghost" icon="undo" title={t('common_undo')} disabled={!canUndo()} onclick={undo} />
-        <Button size="sm" variant="ghost" icon="redo" title={t('common_redo')} disabled={!canRedo()} onclick={redo} />
+        <Button size="sm" variant="ghost" icon="undo" title="{t('common_undo')} (Ctrl+Z)" disabled={!canUndo()} onclick={undo} />
+        <Button size="sm" variant="ghost" icon="redo" title="{t('common_redo')} (Ctrl+Y)" disabled={!canRedo()} onclick={redo} />
       </div>
 
       <div class="spacer"></div>
 
-      <div class="group">
+      <div class="group plain">
         <Button
           size="sm"
           variant="ghost"
           icon="previous"
-          title={t('annotate_previous')}
-          disabled={currentIndex() === 0}
+          title="{t('annotate_previous')} (←)"
+          disabled={!canStep(-1)}
           onclick={() => navigate(-1)}
         />
         <span class="counter mono">
-          {t('annotate_status_counter', { index: total() === 0 ? 0 : currentIndex() + 1, total: total() })}
+          {t('annotate_status_counter', { index: currentIndex() < 0 ? '–' : currentIndex() + 1, total: total() })}
         </span>
         <Button
           size="sm"
           variant="ghost"
           icon="next"
-          title={t('annotate_next')}
-          disabled={currentIndex() >= total() - 1}
+          title="{t('annotate_next')} (→)"
+          disabled={!canStep(1)}
           onclick={() => navigate(1)}
         />
       </div>
 
-      <div class="group">
+      <div class="group plain actions">
         <Button
           size="sm"
           icon="background"
           title={t('annotate_mark_background_hint')}
-          disabled={!annotation}
-          onclick={markBackground}>{t('annotate_mark_background')}</Button
+          disabled={!ready}
+          onclick={markBackground}>{t('annotate_background_badge')}</Button
         >
         <Button
           size="sm"
@@ -481,7 +609,7 @@
           variant="cta"
           icon="save"
           title={t('annotate_save')}
-          disabled={!annotation || isSaving()}
+          disabled={!ready || isSaving()}
           onclick={save}
         >
           {isSaving() ? t('common_saving') : t('common_save')}
@@ -495,11 +623,11 @@
           url={entry.url}
           width={annotation.width}
           height={annotation.height}
-          shapes={shapes()}
+          shapes={ready ? shapes() : []}
           selected={selectedIds()}
         />
-      {:else}
-        <div class="empty">{t('annotate_no_images')}</div>
+      {:else if !entry}
+        <div class="empty">{isLoading() ? t('common_loading') : t('annotate_no_images')}</div>
       {/if}
 
       <!-- Click-to-segment: accept or discard, where the mask is, not across the screen
@@ -572,8 +700,9 @@
     </div>
 
     <div class="statusbar mono">
-      <span>{t(toolById(activeTool()).hintKey)}</span>
-      <div class="spacer"></div>
+      <span class="tool-hint" title={t(toolById(activeTool()).hintKey)}>
+        {t(toolById(activeTool()).hintKey)}
+      </span>
       {#if cursorPosition()}
         <span>
           {t('annotate_status_position', {
@@ -614,15 +743,16 @@
     </ul>
 
     <div class="panel-head">
-      <h3>{t('annotate_shapes')}</h3>
-      <Button
-        size="sm"
-        variant="ghost"
-        icon="close"
-        title={t('annotate_clear_ai')}
-        disabled={!shapes().some((s) => s.source === 'ai')}
-        onclick={removePredicted}
-      />
+      <h3>{t('annotate_shapes')} <span class="tally muted">{shapes().length}</span></h3>
+      {#if shapes().some((s) => s.source === 'ai')}
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="trash"
+          title={t('annotate_clear_ai')}
+          onclick={removePredicted}
+        />
+      {/if}
     </div>
     <ul class="scroll shapes">
       {#each shapes() as shape (shape.id)}
@@ -665,14 +795,14 @@
           variant="primary"
           icon="predict"
           disabled={!canPredict() || !entry}
-          title={canPredict() ? t('annotate_predict') : t('settings_python_missing')}
+          title={canPredict() ? `${t('annotate_predict')} (E)` : engineMessage()}
           onclick={predict}
         >
           {t('annotate_predict')}
         </Button>
       {/if}
 
-      <label class="auto" title={t('annotate_auto_predict_hint')}>
+      <label class="auto" title={canPredict() ? t('annotate_auto_predict_hint') : engineMessage()}>
         <input
           type="checkbox"
           role="switch"
@@ -712,6 +842,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    /* As tall with a button in it as without, and level with the toolbar. */
+    min-height: 45px;
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
   }
@@ -723,15 +855,33 @@
     padding: var(--space-2) var(--space-3) 0;
   }
 
+  .overall {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3) 0;
+    font-size: var(--text-xs);
+  }
+
+  .tally {
+    font-size: var(--text-sm);
+    font-weight: 400;
+  }
+
   .chip {
-    flex: 1;
-    padding: 3px 6px;
+    flex: 1 1 auto;
+    white-space: nowrap;
+    padding: 2px 7px;
     font-size: var(--text-xs);
     border: 1px solid var(--border);
     border-radius: 999px;
     background: transparent;
     color: var(--text-muted);
     cursor: pointer;
+  }
+
+  .chip:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
   }
 
   .chip.active {
@@ -760,6 +910,25 @@
     flex: 1;
     min-height: 0;
     padding-bottom: var(--space-2);
+  }
+
+  .classes {
+    padding-block: var(--space-2);
+    /* Many classes scroll in their own half, and leave the shape list its place. */
+    max-height: 45%;
+    overflow-y: auto;
+    flex: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .shapes {
+    padding-top: var(--space-2);
+  }
+
+  /* Rows out of sight cost no layout, which is what keeps a list of thousands light. */
+  .files li:not(.empty) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 32px;
   }
 
   .shapes li {
@@ -899,11 +1068,17 @@
   .toolbar {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-2);
+    min-height: 45px;
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
     background: var(--bg);
     flex-wrap: wrap;
+  }
+
+  .toolbar .group:not(.plain) {
+    padding-right: var(--space-2);
+    border-right: 1px solid var(--border);
   }
 
   .group {
@@ -1032,8 +1207,21 @@
     min-height: 26px;
   }
 
+  .statusbar > span {
+    flex: none;
+  }
+
+  .statusbar .tool-hint {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-body);
+  }
+
   .dirty {
-    color: var(--amber);
+    color: var(--amber-strong);
     font-weight: 600;
   }
 
@@ -1138,6 +1326,14 @@
   @media (max-width: 1180px) {
     .annotate {
       grid-template-columns: 210px 1fr 210px;
+    }
+
+    .filters {
+      gap: 2px;
+    }
+
+    .chip {
+      padding-inline: 3px;
     }
   }
 </style>

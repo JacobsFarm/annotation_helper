@@ -33,6 +33,7 @@
     close: 'M6 6l12 12M18 6L6 18',
     undo: 'M9 14L4 9l5-5 M4 9h10a6 6 0 010 12h-4',
     redo: 'M15 14l5-5-5-5 M20 9H10a6 6 0 000 12h4',
+    switch: 'M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7',
     warning: 'M12 4l9 16H3zM12 10v4m0 3v.5',
     background: 'M4 5h16v14H4z M4 15l5-5 4 4 3-3 4 4'
   } as const

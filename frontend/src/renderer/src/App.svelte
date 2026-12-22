@@ -5,6 +5,7 @@
   import { onMount } from 'svelte'
   import { api } from './lib/api'
   import Icon, { type IconName } from './lib/components/Icon.svelte'
+  import ConfirmDialog from './lib/components/ConfirmDialog.svelte'
   import Toasts from './lib/components/Toasts.svelte'
   import UpdateBar from './lib/components/UpdateBar.svelte'
   import { t, type MessageKey } from './lib/i18n/index.svelte'
@@ -12,13 +13,16 @@
     appendPackageLine,
     finishInstall,
     setPredictProgress,
+    refreshStatus,
     setPythonStatus
   } from './lib/state/ai.svelte'
   import { activeView, goToView, type ViewId } from './lib/state/nav.svelte'
-  import { isOpen, project } from './lib/state/project.svelte'
+  import { hasManualEdits } from './lib/state/annotations.svelte'
+  import { askConfirm } from './lib/state/confirm.svelte'
+  import { closeProject, isOpen, project } from './lib/state/project.svelte'
   import { loadSettings } from './lib/state/settings.svelte'
-  import { appendTrainLine, finishRun } from './lib/state/training.svelte'
-  import { loadUpdateStatus, setUpdateStatus } from './lib/state/update.svelte'
+  import { appendTrainLine, finishRun, isTraining } from './lib/state/training.svelte'
+  import { isRestarting, loadUpdateStatus, setUpdateStatus } from './lib/state/update.svelte'
   import Annotate from './views/Annotate.svelte'
   import Dataset from './views/Dataset.svelte'
   import Settings from './views/Settings.svelte'
@@ -32,9 +36,30 @@
     { id: 'settings', icon: 'settings', label: 'nav_settings' }
   ]
 
+  /** Back to the start screen, to open another project. */
+  async function switchProject(): Promise<void> {
+    if (hasManualEdits()) {
+      const leave = await askConfirm({
+        title: t('nav_switch_project'),
+        message: t('nav_switch_unsaved'),
+        action: t('nav_switch_action'),
+        danger: true
+      })
+      if (!leave) return
+    }
+    closeProject()
+    goToView('annotate')
+  }
+
+  /** Closing the window asks first when there is hand work to lose; see `main/window`. */
+  function onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (hasManualEdits() && !isRestarting()) event.preventDefault()
+  }
+
   onMount(() => {
     void loadSettings()
     void loadUpdateStatus()
+    void refreshStatus() // the engine may have been ready before anyone listened
 
     // One subscription for every main-process event, dispatched to the store that owns it.
     return api.on((event) => {
@@ -65,6 +90,8 @@
   })
 </script>
 
+<svelte:window onbeforeunload={onBeforeUnload} />
+
 <div class="app">
   <UpdateBar />
   <div class="content">
@@ -89,6 +116,16 @@
               <span>{t(item.label)}</span>
             </button>
           {/each}
+          <div class="spacer"></div>
+          <button
+            class="tab"
+            title={isTraining() ? t('nav_switch_training') : t('nav_switch_project')}
+            disabled={isTraining()}
+            onclick={switchProject}
+          >
+            <Icon name="switch" size={18} />
+            <span>{t('nav_switch_short')}</span>
+          </button>
         </nav>
 
         <main>
@@ -108,6 +145,7 @@
 </div>
 
 <Toasts />
+<ConfirmDialog />
 
 <style>
   .app {
@@ -178,7 +216,12 @@
     font-size: 10px;
   }
 
-  .tab:hover {
+  .tab:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .tab:hover:not(:disabled) {
     background: var(--bg-raised);
     color: var(--text);
   }

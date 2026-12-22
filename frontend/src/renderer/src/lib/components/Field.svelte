@@ -21,6 +21,8 @@
 <style>
   .field {
     display: grid;
+    /* Fields in one row differ in height by their hint; the inputs still line up. */
+    align-content: start;
     gap: var(--space-1);
     margin-bottom: var(--space-3);
   }

@@ -40,6 +40,11 @@ export async function loadSettings(): Promise<AppSettings> {
   return loaded
 }
 
+/** The language in use, for the few native dialogs that cannot wait for a file read. */
+export function cachedLocale(): AppSettings['locale'] {
+  return cache?.locale === 'en' ? 'en' : 'nl'
+}
+
 export async function saveSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
   const current = await loadSettings()
   cache = { ...current, ...patch }

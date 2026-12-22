@@ -12,14 +12,16 @@
   import Field from '../lib/components/Field.svelte'
   import Section from '../lib/components/Section.svelte'
   import { issueMessage, t } from '../lib/i18n/index.svelte'
-  import { pythonStatus } from '../lib/state/ai.svelte'
-  import { datasetSummary, loadDataset } from '../lib/state/dataset.svelte'
+  import { engineMessage, pythonStatus } from '../lib/state/ai.svelte'
+  import { allEntries, datasetSummary, goToFile, loadDataset } from '../lib/state/dataset.svelte'
+  import { goToView } from '../lib/state/nav.svelte'
   import { nameFor, patchProject, project } from '../lib/state/project.svelte'
   import { pushToast } from '../lib/state/toast.svelte'
 
   let report = $state<HealthReport | null>(null)
   let splitResult = $state<SplitResult | null>(null)
-  let busy = $state(false)
+  /** Which of the two is running, so the right button says so. */
+  let busy = $state<'check' | 'split' | null>(null)
   let mode = $state<'copy' | 'move' | 'lists'>('copy')
   let includeUnlabelled = $state(false)
   /**
@@ -35,18 +37,18 @@
 
   async function runCheck(): Promise<void> {
     if (!open) return
-    busy = true
+    busy = 'check'
     report = await safeCall(() => api.dataset.check(open.root))
-    busy = false
+    busy = null
   }
 
   async function runSplit(): Promise<void> {
     if (!open) return
-    busy = true
+    busy = 'split'
     splitResult = await safeCall(() =>
       api.dataset.split({ root: open.root, mode, includeUnlabelled, shapes })
     )
-    busy = false
+    busy = null
     if (splitResult) await loadDataset(open.root)
   }
 
@@ -83,6 +85,27 @@
     if (!open) return
     await patchProject({ split: { ...open.split, [key]: value } })
   }
+
+  const stem = (file: string): string => file.replace(/\.[^./\\]+$/, '')
+
+  /** Images by name without extension: an issue names either the image or its label file. */
+  const byStem = $derived(new Map(allEntries().map((entry) => [stem(entry.file), entry.file])))
+
+  function openIssue(file: string): void {
+    goToFile(file)
+    goToView('annotate')
+  }
+
+  /** What the three numbers come down to. They are shares, so they need not add up to 1. */
+  const shares = $derived.by(() => {
+    const { train = 0, val = 0, test = 0 } = open?.split ?? {}
+    const sum = train + val + test
+    if (sum <= 0) return null
+    const pct = (part: number): number => Math.round((part / sum) * 100)
+    return { train: pct(train), val: pct(val), test: pct(test) }
+  })
+
+  const ISSUE_LIMIT = 200
 
   const errors = $derived(report?.issues.filter((i) => i.level === 'error').length ?? 0)
   const warnings = $derived(report?.issues.filter((i) => i.level === 'warning').length ?? 0)
@@ -131,15 +154,15 @@
 
   <Section title={t('dataset_health')}>
     {#snippet actions()}
-      <Button size="sm" icon="check" disabled={!pythonReady || busy} onclick={runCheck}>
-        {t('dataset_health_run')}
+      <Button size="sm" icon="check" disabled={!pythonReady || busy !== null} onclick={runCheck}>
+        {busy === 'check' ? t('common_busy') : t('dataset_health_run')}
       </Button>
     {/snippet}
 
     {#if !pythonReady}
-      <p class="muted">{t('settings_python_missing')}</p>
+      <p class="muted">{engineMessage()}</p>
     {:else if !report}
-      <p class="muted">{t('train_log_empty')}</p>
+      <p class="muted">{t('dataset_health_not_run')}</p>
     {:else}
       <p class:clean={report.issues.length === 0}>
         {report.issues.length === 0
@@ -170,15 +193,29 @@
               </tr>
             </thead>
             <tbody>
-              {#each report.issues.slice(0, 200) as issue, index (index)}
+              {#each report.issues.slice(0, ISSUE_LIMIT) as issue, index (index)}
+                {@const image = byStem.get(stem(issue.file))}
                 <tr class={issue.level}>
-                  <td class="mono">{issue.file}</td>
+                  <td class="mono">
+                    {#if image}
+                      <button class="link" title={t('dataset_issue_open')} onclick={() => openIssue(image)}>
+                        {issue.file}
+                      </button>
+                    {:else}
+                      {issue.file}
+                    {/if}
+                  </td>
                   <td>{issueMessage(issue.code)}{issue.detail ? ` — ${issue.detail}` : ''}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
         </div>
+        {#if report.issues.length > ISSUE_LIMIT}
+          <p class="muted note">
+            {t('dataset_issue_more', { shown: ISSUE_LIMIT, total: report.issues.length })}
+          </p>
+        {/if}
       {/if}
     {/if}
   </Section>
@@ -186,8 +223,8 @@
   <Section title={t('dataset_split')}>
     {#snippet actions()}
       <Button size="sm" onclick={exportConfig}>{t('dataset_export')}</Button>
-      <Button size="sm" variant="cta" icon="play" disabled={!pythonReady || busy} onclick={runSplit}>
-        {t('dataset_split_run')}
+      <Button size="sm" variant="cta" icon="play" disabled={!pythonReady || busy !== null || !shares} onclick={runSplit}>
+        {busy === 'split' ? t('common_busy') : t('dataset_split_run')}
       </Button>
     {/snippet}
 
@@ -217,6 +254,8 @@
           onchange={(event) => setRatio('seed', Number(event.currentTarget.value))}
         />
       </Field>
+    </div>
+    <div class="grid">
       <Field label={t('dataset_split_train')}>
         <input
           type="number"
@@ -247,10 +286,13 @@
           onchange={(event) => setRatio('test', Number(event.currentTarget.value))}
         />
       </Field>
-      <Field label={t('dataset_split_include')} inline>
-        <input type="checkbox" bind:checked={includeUnlabelled} />
-      </Field>
     </div>
+    <p class="muted note shares" class:bad={!shares}>
+      {shares ? t('dataset_split_shares', shares) : t('dataset_split_shares_none')}
+    </p>
+    <Field label={t('dataset_split_include')} inline>
+      <input type="checkbox" bind:checked={includeUnlabelled} />
+    </Field>
 
     {#if splitResult}
       <p class="result mono">
@@ -273,17 +315,6 @@
 </div>
 
 <style>
-  .page {
-    height: 100%;
-    padding: var(--space-5);
-    max-width: 1000px;
-    margin: 0 auto;
-  }
-
-  header {
-    margin-bottom: var(--space-4);
-  }
-
   .stats {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
@@ -339,6 +370,26 @@
   h4 {
     margin: var(--space-3) 0 var(--space-2);
     font-size: var(--text-sm);
+  }
+
+  .shares {
+    margin: 0 0 var(--space-3);
+  }
+
+  .shares.bad {
+    color: var(--danger);
+  }
+
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--brand);
+    cursor: pointer;
+  }
+
+  .link:hover {
+    text-decoration: underline;
   }
 
   .per-class {

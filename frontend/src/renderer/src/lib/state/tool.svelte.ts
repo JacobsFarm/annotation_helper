@@ -21,10 +21,10 @@ export interface DraftBox {
  * What the pointer is over on the selected shape, so the overlay can light it up before
  * the click lands. `vertex` is an existing point; `edge` is the midpoint dot that turns
  * into a new point when pressed; `close` is the first vertex of a polygon draft, which
- * finishes the shape.
+ * finishes the shape. `handle` is one of a box's eight, `body` the shape itself.
  */
 export interface HandleHover {
-  kind: 'vertex' | 'edge' | 'close'
+  kind: 'vertex' | 'edge' | 'close' | 'handle' | 'body'
   index: number
 }
 

@@ -46,4 +46,13 @@
   .body {
     padding: var(--space-4);
   }
+
+  /* The padding is the margin; a paragraph's own would double it. */
+  .body > :global(:first-child) {
+    margin-top: 0;
+  }
+
+  .body > :global(:last-child) {
+    margin-bottom: 0;
+  }
 </style>

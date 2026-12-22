@@ -104,6 +104,18 @@ textarea {
   overflow-x: auto;
 }
 
+/* A screen that is a column of sections. The padding does the centring, so the scrollbar
+   sits at the edge of the window instead of halfway across it. */
+.page {
+  --page-width: 1000px;
+  height: 100%;
+  padding: var(--space-5) max(var(--space-5), calc((100% - var(--page-width)) / 2));
+}
+
+.page > header {
+  margin-bottom: var(--space-4);
+}
+
 .empty {
   padding: var(--space-6);
   text-align: center;
