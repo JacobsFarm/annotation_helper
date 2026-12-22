@@ -18,9 +18,10 @@
     "test:e2e": "node scripts/smoke.mjs",
     "test:watch": "vitest",
     "python:runtime": "node scripts/prepare-python.mjs",
-    "dist": "npm run build && electron-builder --win --config electron-builder.yml"
+    "dist": "npm run build && electron-builder --win --publish never --config electron-builder.yml"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "zod": "^3.24.1"
   },
   "devDependencies": {

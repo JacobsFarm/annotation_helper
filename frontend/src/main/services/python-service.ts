@@ -24,6 +24,7 @@ import { loadSettings } from './settings-service'
 const REQUEST_TIMEOUT_MS = 15 * 60 * 1000 // a training start can be slow to acknowledge
 const READY_TIMEOUT_MS = 15_000
 const MAX_RESTARTS = 3
+const STOP_TIMEOUT_MS = 5_000
 
 type Pending = {
   resolve: (value: unknown) => void
@@ -324,14 +325,21 @@ export async function restart(): Promise<PythonStatus> {
   return probe()
 }
 
+/** Resolves once the process is gone, because its files stay locked until then. */
 export async function stop(): Promise<void> {
   const proc = child
   child = null
   if (!proc) return
+  const gone = new Promise<void>((resolve) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return resolve()
+    proc.once('exit', () => resolve())
+    setTimeout(resolve, STOP_TIMEOUT_MS).unref()
+  })
   try {
     proc.stdin.write(JSON.stringify({ id: '0', method: 'shutdown' }) + '\n')
   } catch {
     // The process is already gone; killing it below is enough.
   }
   proc.kill()
+  await gone
 }

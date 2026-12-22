@@ -42,6 +42,10 @@ export function onPackageEvent(handler: (event: PackageEvent) => void): () => vo
   return () => listeners.delete(handler)
 }
 
+export function isInstallingPackages(): boolean {
+  return running !== null
+}
+
 function emit(event: PackageEvent): void {
   for (const listener of listeners) listener(event)
 }

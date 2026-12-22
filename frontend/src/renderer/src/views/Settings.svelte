@@ -16,6 +16,7 @@
   import Icon from '../lib/components/Icon.svelte'
   import PathPicker from '../lib/components/PathPicker.svelte'
   import Section from '../lib/components/Section.svelte'
+  import UpdateActions from '../lib/components/UpdateActions.svelte'
   import { LOCALES, t, type Locale } from '../lib/i18n/index.svelte'
   import {
     cancelInstall,
@@ -37,6 +38,7 @@
   } from '../lib/state/project.svelte'
   import { settings, updateSettings } from '../lib/state/settings.svelte'
   import { pushToast } from '../lib/state/toast.svelte'
+  import { checkForUpdate, updateStatus } from '../lib/state/update.svelte'
 
   const SHORTCUTS: { keys: string; label: 'shortcut_next' | 'shortcut_previous' | 'shortcut_save' | 'shortcut_skip' | 'shortcut_delete' | 'shortcut_tool_select' | 'shortcut_tool_box' | 'shortcut_tool_polygon' | 'shortcut_tool_smart' | 'shortcut_tool_erase' | 'shortcut_eraser_size' | 'shortcut_fit' | 'shortcut_background' | 'shortcut_predict' | 'shortcut_undo' | 'shortcut_class' }[] = [
     { keys: '→ / PageDown', label: 'shortcut_next' },
@@ -69,6 +71,7 @@
   const packages = $derived(packageStatus())
   const installing = $derived(isInstalling())
   const log = $derived(installLog())
+  const update = $derived(updateStatus())
 
   onMount(() => {
     void refreshPackages()
@@ -162,6 +165,29 @@
         onchange={(event) => updateSettings({ autoPredict: event.currentTarget.checked })}
       />
     </Field>
+  </Section>
+
+  <Section title={t('update_title')}>
+    <p>{t('update_version', { version: update.current })}</p>
+    {#if update.phase === 'unsupported'}
+      <p class="muted">{t('update_unsupported')}</p>
+    {:else}
+      {#if update.manual}<p class="muted">{t('update_manual_hint')}</p>{/if}
+      {#if update.phase === 'current'}<p class="ok">{t('update_current')}</p>{/if}
+      <div class="row update">
+        <UpdateActions />
+        {#if ['idle', 'checking', 'current', 'available'].includes(update.phase)}
+          <Button
+            size="sm"
+            icon="refresh"
+            disabled={update.phase === 'checking'}
+            onclick={checkForUpdate}
+          >
+            {update.phase === 'checking' ? t('update_checking') : t('update_check')}
+          </Button>
+        {/if}
+      </div>
+    {/if}
   </Section>
 
   <Section title={t('settings_project')}>
@@ -456,6 +482,10 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+  }
+
+  .update {
+    align-items: center;
   }
 
   .classes {

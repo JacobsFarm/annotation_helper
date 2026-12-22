@@ -107,6 +107,21 @@ recommended order. The one thing built out of order is the class editor, because
 way to add a class the box tool can only ever draw class 0 — which is the exact bug the
 predecessor shipped.
 
+### Updates are offered, never applied
+
+`electron-updater` against GitHub Releases, driven by `services/update-service.ts`. A
+check only reports; the download and the restart each wait for a click, and a restart is
+refused while training or a package install is running. Only full releases count, so
+neither a release candidate nor the rolling build of `main` reaches an installed app.
+
+The download is checked against the SHA-512 in the release's `latest.yml`. That catches a
+damaged file, not a hijacked repository: the builds have no code-signing certificate, so
+whoever can publish a release here controls what installed apps are offered.
+
+The portable exe runs from a temporary copy of itself, and the CUDA build carries its
+packages in its own folder. Neither can be replaced by the ordinary installer, so they
+link to the release page.
+
 ## Standing rules
 
 These are not preferences; breaking one is a bug.

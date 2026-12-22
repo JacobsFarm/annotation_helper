@@ -1,5 +1,6 @@
 import type { TrainRun } from '@shared/ipc'
 import { call } from '../services/python-service'
+import { trainingStarted } from '../services/training-state'
 import { handle } from './handle'
 
 type Input = { root: string; overrides?: Record<string, unknown>; runId?: string }
@@ -13,9 +14,14 @@ handle('train.command', async (input: Input) => {
   return result.command
 })
 
-handle('train.start', (input: Input) =>
-  call<TrainRun>('train.start', { project: input.root, overrides: input.overrides })
-)
+handle('train.start', async (input: Input) => {
+  const run = await call<TrainRun>('train.start', {
+    project: input.root,
+    overrides: input.overrides
+  })
+  trainingStarted(run.id)
+  return run
+})
 
 handle('train.status', (input: Input) =>
   call<TrainRun & { tail?: string[] }>('train.status', {

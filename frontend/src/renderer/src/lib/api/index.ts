@@ -27,7 +27,8 @@ import type {
   SegmentPointRequest,
   SegmentPointResult,
   SplitResult,
-  TrainRun
+  TrainRun,
+  UpdateStatus
 } from '@shared/ipc'
 import { toPlain } from '@shared/clone'
 import type { Project, ProjectFile } from '@shared/project'
@@ -108,6 +109,12 @@ export const api: Api = {
     start: (input) => call<TrainRun>('train.start', input),
     status: (input) => call<TrainRun & { tail?: string[] }>('train.status', input),
     cancel: (input) => call<{ cancelled: boolean }>('train.cancel', input)
+  },
+  update: {
+    status: () => call<UpdateStatus>('update.status'),
+    check: () => call<UpdateStatus>('update.check'),
+    download: () => call<UpdateStatus>('update.download'),
+    install: () => call<void>('update.install')
   },
   on: (handler: (event: AppEvent) => void) => bridge.on(handler)
 }

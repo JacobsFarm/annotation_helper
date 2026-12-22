@@ -120,6 +120,31 @@ Then **New project**, pick an empty folder, and drop your images into its `input
 folder. Annotating one copies it into `images/` with its label in `labels/`, and puts the
 original in `recycle/` — nothing is deleted until you empty that from Settings.
 
+## Updates
+
+Install `AnnotationHelper-<version>-setup.exe` from the
+[newest release](https://github.com/JacobsFarm/annotation_helper/releases/latest) once.
+After that the app looks for a newer release when it starts and once a day, and shows a
+bar when there is one: **Download**, then **Restart and update**. Nothing is downloaded
+or restarted without that click, and your projects, settings and installed AI packages
+stay where they are. **Settings → Updates** checks on request.
+
+The portable exe and the CUDA build also say when there is a new version, but open the
+download page instead of installing it.
+
+### Making a release
+
+Push a version tag. That is all; the version in `package.json` does not matter.
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+GitHub builds the installer, publishes the release, and installed apps offer it from then
+on. The number has to be higher than the last one. A suffix, as in `v0.2.0-rc.1`, makes a
+prerelease that is offered to nobody, for trying a build out first.
+
 ## Commands
 
 | Command | What it does |

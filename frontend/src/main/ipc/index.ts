@@ -20,6 +20,7 @@ import './labels.ipc'
 import './files.ipc'
 import './ai.ipc'
 import './train.ipc'
+import './update.ipc'
 
 export function registerIpc(): void {
   ipcMain.handle(

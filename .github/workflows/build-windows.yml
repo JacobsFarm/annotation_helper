@@ -6,7 +6,7 @@ name: Build Windows
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', 'V*']
   workflow_dispatch:
     inputs:
       cuda:
@@ -27,19 +27,27 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       variants: ${{ steps.pick.outputs.variants }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
+      # All tags, because a build of main is numbered after the last release.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        run: node frontend/scripts/release-version.mjs
       - id: pick
         shell: bash
         run: |
-          # lite     - bundled interpreter, no AI packages. Portable: ~120 MB, so a
-          #            single exe you download and double-click is the right shape.
+          # lite     - bundled interpreter, no AI packages. As an installer, which can
+          #            update itself, and as a single portable exe, which cannot.
           # cuda130  - the same, plus ultralytics and a CUDA 13.0 torch. An installer,
           #            because a portable exe unpacks itself into %TEMP% on every
           #            launch and doing that with 4 GB is unusable.
-          lite='{"name":"lite","target":"portable","ai":"","suffix":"lite"}'
-          cuda='{"name":"cuda130","target":"nsis","ai":"cuda","suffix":"cuda130-setup"}'
+          lite='{"name":"lite","targets":"nsis portable","ai":"","setup":"setup"}'
+          cuda='{"name":"cuda130","targets":"nsis","ai":"cuda","setup":"cuda130-setup"}'
 
-          if [ "${GITHUB_REF}" != "${GITHUB_REF#refs/tags/v}" ] || [ "${{ inputs.cuda }}" = "true" ]; then
+          if [ "${GITHUB_REF_TYPE}" = tag ] || [ "${{ inputs.cuda }}" = "true" ]; then
             echo "variants=[$lite,$cuda]" >> "$GITHUB_OUTPUT"
           else
             echo "variants=[$lite]" >> "$GITHUB_OUTPUT"
@@ -82,78 +90,95 @@ jobs:
         working-directory: frontend
 
       # `--publish never` keeps electron-builder from uploading on its own; the release
-      # steps below own that. The target and the file name come from the matrix, so both
-      # variants land next to each other with names that say what they are.
+      # steps below own that. The version comes from the tag, not from package.json.
       - name: Package
         shell: bash
         working-directory: frontend
         run: |
-          npx electron-builder --win \
+          npx electron-builder --win ${{ matrix.variant.targets }} \
             --config electron-builder.yml \
             --publish never \
-            -c.win.target='${{ matrix.variant.target }}' \
-            -c.${{ matrix.variant.target }}.artifactName='AnnotationHelper-${version}-${{ matrix.variant.suffix }}.${ext}'
+            -c.extraMetadata.version='${{ needs.plan.outputs.version }}' \
+            -c.nsis.artifactName='AnnotationHelper-${version}-${{ matrix.variant.setup }}.${ext}'
 
-      - name: Locate the exe
-        id: exe
+      # What gets published goes into `assets`. Only the lite build brings its update
+      # files: `latest.yml` is what installed apps read, and there can be only one.
+      #
+      # A release asset may not exceed 2 GiB. The CUDA build is close to that line and
+      # may cross it, so rather than failing the upload after an hour of work it is split
+      # into volumes that 7-Zip (or Windows' own tar) puts back together.
+      - name: Collect the downloads
         shell: bash
         working-directory: frontend
         run: |
           ls -la release
-          file=$(ls release/*.exe | head -1)
-          size=$(stat -c%s "$file")
-          echo "path=frontend/$file" >> "$GITHUB_OUTPUT"
-          echo "size=$size" >> "$GITHUB_OUTPUT"
-          echo "$file is $((size / 1024 / 1024)) MB"
-
-      # A release asset may not exceed 2 GiB. The CUDA build is close to that line and
-      # may cross it, so rather than failing the upload after an hour of work it is split
-      # into volumes that 7-Zip (or Windows' own tar) puts back together.
-      - name: Split if over GitHub's 2 GiB asset limit
-        id: assets
-        shell: bash
-        run: |
-          file='${{ steps.exe.outputs.path }}'
-          if [ '${{ steps.exe.outputs.size }}' -lt 2147483648 ]; then
-            echo "files=$file" >> "$GITHUB_OUTPUT"
-            echo "split=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Over the limit; splitting into 1900 MB volumes."
-            # Store, not deflate: the payload is already-compressed wheels, so this only
-            # has to split, and re-compressing 2 GB would cost minutes for nothing.
-            7z a -tzip -mx=0 -v1900m "$file.zip" "$file"
-            echo "files=$file.zip.*" >> "$GITHUB_OUTPUT"
-            echo "split=true" >> "$GITHUB_OUTPUT"
+          mkdir assets
+          for file in release/*.exe; do
+            if [ "$(stat -c%s "$file")" -lt 2147483648 ]; then
+              cp "$file" assets/
+            else
+              echo "$file is over the limit; splitting into 1900 MB volumes."
+              # Store, not deflate: the payload is already-compressed wheels, so this
+              # only has to split.
+              7z a -tzip -mx=0 -v1900m "assets/$(basename "$file").zip" "$file"
+            fi
+          done
+          if [ '${{ matrix.variant.name }}' = lite ]; then
+            cp release/*-setup.exe.blockmap release/latest.yml assets/
           fi
+          ls -la assets
 
       - uses: actions/upload-artifact@v4
         with:
           name: annotation-helper-${{ matrix.variant.name }}
-          path: ${{ steps.assets.outputs.files }}
+          path: frontend/assets/
           if-no-files-found: error
           retention-days: 30
 
       # A rolling prerelease that always points at the newest main build, so there is a
       # stable download link that needs no GitHub login. Deleted and recreated rather
       # than updated, so the tag follows the commit the assets were built from. Only the
-      # lite variant is built on main, so no two jobs race for it.
+      # lite variant is built on main, so no two jobs race for it. Installed apps never
+      # look at prereleases, so nobody is updated to this.
       - name: Update the rolling "latest" release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && matrix.variant.name == 'lite'
         shell: bash
+        working-directory: frontend
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --cleanup-tag --yes || true
-          gh release create latest ${{ steps.assets.outputs.files }} \
+          gh release create latest assets/*.exe \
+            --target "$GITHUB_SHA" \
             --prerelease \
             --title "Latest build (main)" \
-            --notes "Automatic build of \`${GITHUB_SHA:0:7}\`. Download, double-click, annotate. Prediction and training need the AI packages: install them in the app under Settings → AI packages."
+            --notes "Automatic build of \`${GITHUB_SHA:0:7}\`. Take the setup to be offered later releases from inside the app, or the portable exe to run it without installing. Prediction and training need the AI packages: install them in the app under Settings → AI packages."
 
+      # Everything is uploaded to a draft, and the lite build publishes it. The CUDA build
+      # takes far longer and adds its files whenever it is done, so it cannot hold up an
+      # update, nor can a failure there. A release made by hand on GitHub is reused.
       - name: Publish tagged release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          generate_release_notes: true
-          files: ${{ steps.assets.outputs.files }}
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        working-directory: frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes \
+              --prerelease="$PRERELEASE"
+
+          # The feed goes last: once it is there, apps go looking for the installer.
+          find assets -type f ! -name latest.yml -print0 |
+            xargs -0 gh release upload "$TAG" --clobber
+
+          if [ '${{ matrix.variant.name }}' = lite ]; then
+            gh release upload "$TAG" assets/latest.yml --clobber
+            if [ "$PRERELEASE" = true ]; then
+              gh release edit "$TAG" --draft=false --prerelease
+            else
+              gh release edit "$TAG" --draft=false --prerelease=false --latest
+            fi
+          fi

@@ -32,6 +32,9 @@ export const ERROR_CODES = {
   packagesBundled: 'packages_bundled',
   packagesBusy: 'packages_busy',
   packagesFailed: 'packages_failed',
+  updateCheckFailed: 'update_check_failed',
+  updateDownloadFailed: 'update_download_failed',
+  updateBlockedTraining: 'update_blocked_training',
   cancelled: 'cancelled',
   internal: 'internal'
 } as const
@@ -239,10 +242,29 @@ export interface TrainRun {
   running: boolean
 }
 
+export interface UpdateStatus {
+  phase:
+    | 'unsupported'
+    | 'idle'
+    | 'checking'
+    | 'current'
+    | 'available'
+    | 'downloading'
+    | 'ready'
+  /** This build can see an update but not install it; downloading opens the release page. */
+  manual: boolean
+  /** The version that is running. */
+  current: string
+  /** The newer version, once one has been found. */
+  version: string | null
+  pct: number
+}
+
 // --- events (main -> renderer) ----------------------------------------------
 
 export type AppEvent =
   | { type: 'python:status'; status: PythonStatus }
+  | { type: 'update:status'; status: UpdateStatus }
   | { type: 'packages:output'; line: string }
   | { type: 'packages:done'; ok: boolean; detail?: string }
   | { type: 'predict:progress'; requestId: string; stage: string; pct: number }
@@ -319,6 +341,13 @@ export interface Api {
     status(input: { root: string; runId?: string }): Promise<TrainRun & { tail?: string[] }>
     cancel(input: { root: string; runId: string }): Promise<{ cancelled: boolean }>
   }
+  update: {
+    status(): Promise<UpdateStatus>
+    check(): Promise<UpdateStatus>
+    download(): Promise<UpdateStatus>
+    /** Restarts the app. Refused while a training run or package install is going. */
+    install(): Promise<void>
+  }
   on(handler: (event: AppEvent) => void): () => void
 }
 
@@ -332,3 +361,4 @@ export type ApiMethod =
   | `files.${keyof Api['files']}`
   | `ai.${keyof Api['ai']}`
   | `train.${keyof Api['train']}`
+  | `update.${keyof Api['update']}`

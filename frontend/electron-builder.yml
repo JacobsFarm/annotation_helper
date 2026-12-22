@@ -36,6 +36,17 @@ win:
     - nsis
     - portable
 
+# Where an installed app looks for updates. electron-builder writes this into the build
+# and `latest.yml`, with the installer's SHA-512, next to it. CI does the uploading.
+publish:
+  provider: github
+  owner: JacobsFarm
+  repo: annotation_helper
+
+# Always `latest.yml`, also for a version like 0.2.1-main.57, which would otherwise get a
+# channel file of its own.
+detectUpdateChannel: false
+
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

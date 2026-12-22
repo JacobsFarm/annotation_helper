@@ -286,6 +286,26 @@ const nl: Record<keyof typeof en, string> = {
     'Alleen bij afbeeldingen zonder labels. Een voorspelling is een voorstel: met Enter of Opslaan bewaar je hem, ga je door zonder dat te doen dan vervalt hij.',
   settings_shortcuts: 'Sneltoetsen',
 
+  // --- updates ---
+  update_title: 'Updates',
+  update_version: 'Versie {version}',
+  update_check: 'Controleren op updates',
+  update_checking: 'Controleren…',
+  update_current: 'Dit is de nieuwste versie.',
+  update_available: 'Versie {version} is beschikbaar.',
+  update_download: 'Downloaden',
+  update_open_page: 'Downloadpagina openen',
+  update_downloading: 'Versie {version} downloaden… {pct}%',
+  update_ready: 'Versie {version} staat klaar om te installeren.',
+  update_restart: 'Herstarten en bijwerken',
+  update_later: 'Later',
+  update_confirm: 'Annotation Helper nu herstarten om de update te installeren?',
+  update_confirm_unsaved:
+    'De geopende afbeelding heeft wijzigingen die nog niet zijn opgeslagen; die gaan bij herstarten verloren. Toch herstarten en bijwerken?',
+  update_manual_hint:
+    'Deze versie kan zichzelf niet vervangen. Installeer één keer de setup-versie om voortaan vanuit de app bij te werken.',
+  update_unsupported: 'Updates werken in de geïnstalleerde Windows-app.',
+
   // --- AI-pakketten (ultralytics, torch) ---
   packages_title: 'AI-pakketten',
   packages_explainer:
@@ -339,6 +359,9 @@ const nl: Record<keyof typeof en, string> = {
   error_packages_bundled: 'Deze build bevat de AI-pakketten al.',
   error_packages_busy: 'Er loopt al een installatie.',
   error_packages_failed: 'De AI-pakketten konden niet geïnstalleerd worden.',
+  error_update_check_failed: 'Controleren op updates is mislukt.',
+  error_update_download_failed: 'De update kon niet gedownload worden. Er is niets gewijzigd.',
+  error_update_blocked_training: 'Er loopt nog een training. Werk bij zodra die klaar is.',
   error_model_not_found: 'Geen modelbestand op dat pad.',
   error_model_load_failed: 'Het model kon niet geladen worden.',
   error_predict_failed: 'Voorspellen is mislukt.',

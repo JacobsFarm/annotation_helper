@@ -285,6 +285,26 @@ export default {
     'Only for images without labels. A prediction is a suggestion: it is saved when you press Enter or Save, and dropped when you move on without doing either.',
   settings_shortcuts: 'Shortcuts',
 
+  // --- updates ---
+  update_title: 'Updates',
+  update_version: 'Version {version}',
+  update_check: 'Check for updates',
+  update_checking: 'Checking…',
+  update_current: 'This is the newest version.',
+  update_available: 'Version {version} is available.',
+  update_download: 'Download',
+  update_open_page: 'Open download page',
+  update_downloading: 'Downloading version {version}… {pct}%',
+  update_ready: 'Version {version} is ready to install.',
+  update_restart: 'Restart and update',
+  update_later: 'Later',
+  update_confirm: 'Restart Annotation Helper now to install the update?',
+  update_confirm_unsaved:
+    'The open image has changes you have not saved, and restarting loses them. Restart and update anyway?',
+  update_manual_hint:
+    'This build cannot replace itself. Install the setup version once to update from inside the app.',
+  update_unsupported: 'Updates work in the installed Windows app.',
+
   // --- AI packages (ultralytics, torch) ---
   packages_title: 'AI packages',
   packages_explainer:
@@ -337,6 +357,9 @@ export default {
   error_packages_bundled: 'This build already ships the AI packages.',
   error_packages_busy: 'An install is already running.',
   error_packages_failed: 'The AI packages could not be installed.',
+  error_update_check_failed: 'Could not check for updates.',
+  error_update_download_failed: 'The update could not be downloaded. Nothing was changed.',
+  error_update_blocked_training: 'A training run is still going. Update once it has finished.',
   error_model_not_found: 'No model file at that path.',
   error_model_load_failed: 'The model could not be loaded.',
   error_predict_failed: 'Prediction failed.',

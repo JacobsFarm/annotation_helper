@@ -6,6 +6,7 @@
   import { api } from './lib/api'
   import Icon, { type IconName } from './lib/components/Icon.svelte'
   import Toasts from './lib/components/Toasts.svelte'
+  import UpdateBar from './lib/components/UpdateBar.svelte'
   import { t, type MessageKey } from './lib/i18n/index.svelte'
   import {
     appendPackageLine,
@@ -17,6 +18,7 @@
   import { isOpen, project } from './lib/state/project.svelte'
   import { loadSettings } from './lib/state/settings.svelte'
   import { appendTrainLine, finishRun } from './lib/state/training.svelte'
+  import { loadUpdateStatus, setUpdateStatus } from './lib/state/update.svelte'
   import Annotate from './views/Annotate.svelte'
   import Dataset from './views/Dataset.svelte'
   import Settings from './views/Settings.svelte'
@@ -32,12 +34,16 @@
 
   onMount(() => {
     void loadSettings()
+    void loadUpdateStatus()
 
     // One subscription for every main-process event, dispatched to the store that owns it.
     return api.on((event) => {
       switch (event.type) {
         case 'python:status':
           setPythonStatus(event.status)
+          break
+        case 'update:status':
+          setUpdateStatus(event.status)
           break
         case 'packages:output':
           appendPackageLine(event.line)
@@ -59,46 +65,62 @@
   })
 </script>
 
-{#if !isOpen()}
-  <Welcome />
-{:else}
-  <div class="shell">
-    <nav class="rail" aria-label={t('common_app_name')}>
-      <div class="brand" title={project()?.root}>
-        <span class="mark">AH</span>
-        <span class="name">{project()?.name}</span>
-      </div>
-      {#each NAV as item (item.id)}
-        <button
-          class="tab"
-          class:active={activeView() === item.id}
-          title={t(item.label)}
-          aria-current={activeView() === item.id ? 'page' : undefined}
-          onclick={() => goToView(item.id)}
-        >
-          <Icon name={item.icon} size={20} />
-          <span>{t(item.label)}</span>
-        </button>
-      {/each}
-    </nav>
+<div class="app">
+  <UpdateBar />
+  <div class="content">
+    {#if !isOpen()}
+      <Welcome />
+    {:else}
+      <div class="shell">
+        <nav class="rail" aria-label={t('common_app_name')}>
+          <div class="brand" title={project()?.root}>
+            <span class="mark">AH</span>
+            <span class="name">{project()?.name}</span>
+          </div>
+          {#each NAV as item (item.id)}
+            <button
+              class="tab"
+              class:active={activeView() === item.id}
+              title={t(item.label)}
+              aria-current={activeView() === item.id ? 'page' : undefined}
+              onclick={() => goToView(item.id)}
+            >
+              <Icon name={item.icon} size={20} />
+              <span>{t(item.label)}</span>
+            </button>
+          {/each}
+        </nav>
 
-    <main>
-      {#if activeView() === 'annotate'}
-        <Annotate />
-      {:else if activeView() === 'dataset'}
-        <Dataset />
-      {:else if activeView() === 'train'}
-        <Train />
-      {:else}
-        <Settings />
-      {/if}
-    </main>
+        <main>
+          {#if activeView() === 'annotate'}
+            <Annotate />
+          {:else if activeView() === 'dataset'}
+            <Dataset />
+          {:else if activeView() === 'train'}
+            <Train />
+          {:else}
+            <Settings />
+          {/if}
+        </main>
+      </div>
+    {/if}
   </div>
-{/if}
+</div>
 
 <Toasts />
 
 <style>
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .content {
+    flex: 1;
+    min-height: 0;
+  }
+
   .shell {
     display: grid;
     grid-template-columns: var(--rail-width) 1fr;

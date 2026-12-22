@@ -3,6 +3,7 @@ import { broadcast, registerIpc } from './ipc'
 import { handleProtocol, registerScheme } from './protocol'
 import { onPackageEvent } from './services/package-service'
 import { onSidecarEvent, probe, stop } from './services/python-service'
+import { onUpdateStatus, startUpdateChecks } from './services/updater'
 import { createWindow } from './window'
 
 // Must happen before `whenReady`: Electron refuses to register a scheme after that.
@@ -26,7 +27,9 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc()
     relaySidecarEvents()
     relayPackageEvents()
+    onUpdateStatus((status) => broadcast({ type: 'update:status', status }))
     createWindow()
+    startUpdateChecks()
 
     // Probe in the background: a missing interpreter must not delay the first frame.
     // The result is logged because "Python is not configured" is the single most likely
