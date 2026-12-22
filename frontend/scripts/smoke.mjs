@@ -142,7 +142,9 @@ for (let i = 0; i < IMAGE_COUNT; i++) {
 const electronBinary = createRequire(import.meta.url)('electron')
 const electron = spawn(
   electronBinary,
-  ['.', `--remote-debugging-port=${PORT}`],
+  // Its own user data, so it runs beside an app that is already open and leaves that
+  // app's settings and recent projects alone.
+  ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(workspace, 'user-data')}`],
   { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true }
 )
 
@@ -248,6 +250,9 @@ try {
   `)
   check('an empty label file can be written on purpose', background.ok === true)
 
+  const update = await evaluate(`window.bridge.invoke('update.check')`)
+  check('a development run never looks for updates', update.data?.phase === 'unsupported')
+
   const unknown = await evaluate(`window.bridge.invoke('does.not.exist', {})`)
   check(
     'an unknown method returns a coded error rather than hanging',
@@ -342,6 +347,59 @@ try {
   )
   const exhausted = await evaluate(`window.bridge.invoke('files.undo', ${root})`)
   check('an exhausted journal says so', exhausted.data?.undone === null)
+
+  // --- drawing with a real mouse ---------------------------------------------
+  //
+  // A double click used to leave the canvas selected, after which the next drag was the
+  // browser dragging a picture of it: the box was cut off and stuck to the pointer.
+
+  await cdp.send('Page.enable', {})
+  await cdp.send('Page.reload', {})
+  const waitFor = async (selector) => {
+    for (let i = 0; i < 40; i++) {
+      if (await evaluate(`!!document.querySelector('${selector}')`).catch(() => false)) return
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    throw new Error(`${selector} never appeared`)
+  }
+  await waitFor('.recent li button')
+  await evaluate(`document.querySelector('.recent li button').click()`)
+  await waitFor('.viewport img')
+  await new Promise((r) => setTimeout(r, 500))
+  await evaluate(`
+    window.lostDrags = 0
+    window.addEventListener('pointercancel', () => window.lostDrags++, true)
+  `)
+  // Without this a regression would start a real drag on the desktop.
+  await cdp.send('Input.setInterceptDrags', { enabled: true })
+  const area = await evaluate(`(() => {
+    const r = document.querySelector('.viewport img').getBoundingClientRect()
+    return { x: r.x, y: r.y, w: r.width, h: r.height }
+  })()`)
+  // Not awaited one by one: once a native drag has started, Chromium stops answering.
+  const mouse = (type, x, y, clickCount) =>
+    void cdp.send('Input.dispatchMouseEvent', {
+      type,
+      x: area.x + area.w * x,
+      y: area.y + area.h * y,
+      button: 'left',
+      buttons: type === 'mouseReleased' ? 0 : 1,
+      clickCount
+    })
+  const drag = async (from, to, clickCount = 1) => {
+    mouse('mousePressed', from, from, clickCount)
+    for (let i = 1; i <= 5; i++) mouse('mouseMoved', from + ((to - from) * i) / 5, from + ((to - from) * i) / 5, clickCount)
+    mouse('mouseReleased', to, to, clickCount)
+    await new Promise((r) => setTimeout(r, 400))
+  }
+  const drawn = () => evaluate(`document.querySelectorAll('.shape').length`)
+  const shapesBefore = await drawn()
+  mouse('mousePressed', 0.5, 0.5, 1)
+  mouse('mouseReleased', 0.5, 0.5, 1)
+  await drag(0.5, 0.7, 2)
+  await drag(0.1, 0.3)
+  check('every drag draws a box, also after a double click', (await drawn()) === shapesBefore + 2)
+  check('no drag is taken over by the browser', (await evaluate(`window.lostDrags`)) === 0)
 
   cdp.close()
   const failed = results.filter((r) => !r.ok).length

@@ -146,6 +146,16 @@
     tool.onPointerUp(toolEvent(event))
   }
 
+  /**
+   * The system took the pointer away, so no release is coming. Drop the drag, or it
+   * would go on following the mouse with no button held. Polygon and smart select work
+   * in clicks rather than drags, and those clicks are worth keeping.
+   */
+  function onPointerCancel(): void {
+    panning = false
+    if (tool.id !== 'polygon' && tool.id !== 'smart') tool.cancel()
+  }
+
   function onDoubleClick(event: MouseEvent): void {
     tool.onDoubleClick?.(toolEvent(event))
   }
@@ -170,6 +180,8 @@
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}
+  onpointercancel={onPointerCancel}
+  ondragstart={(event) => event.preventDefault()}
   onpointerleave={() => {
     setCursorPosition(null)
     setHandleHover(null)
@@ -213,6 +225,9 @@
     overflow: hidden;
     background: var(--bg-canvas);
     touch-action: none;
+    /* Otherwise drawing also selects the page underneath, and the next drag that starts
+       on that selection picks up the image instead of drawing a box. */
+    user-select: none;
     outline: none;
     /* A checkerboard makes transparent PNGs and the image edge unambiguous. */
     background-image:
@@ -240,7 +255,6 @@
     display: block;
     width: 100%;
     height: 100%;
-    user-select: none;
     -webkit-user-drag: none;
     image-rendering: auto;
   }
