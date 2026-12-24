@@ -14,11 +14,11 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { app } from 'electron'
 import { ERROR_CODES, type PythonStatus } from '@shared/ipc'
 import { ServiceError } from './errors'
-import { bundledPackages, bundledPython, packagePaths } from './runtime-paths'
+import { activePackages, bundledPython, isolation } from './runtime-paths'
 import { loadSettings } from './settings-service'
 
 const REQUEST_TIMEOUT_MS = 15 * 60 * 1000 // a training start can be slow to acknowledge
@@ -39,8 +39,6 @@ let buffer = ''
 let nextId = 1
 let restarts = 0
 let status: PythonStatus = { available: false, reason: 'not_started' }
-/** The interpreter that last answered. Tried first on a restart. */
-let working: string | null = null
 let readySignal: ((ok: boolean) => void) | null = null
 
 const pending = new Map<string, Pending>()
@@ -72,29 +70,20 @@ function backendRoot(): string {
  * message and exits - which is why `launch` verifies each candidate actually answers
  * instead of assuming the first one spawned is the right one.
  *
- * Where the bundled interpreter sits depends on what the build carries, and the
- * difference is the whole point. A build that ships its own ultralytics and torch leads
- * with its own interpreter: that CUDA build is what it promised, and second-guessing it
- * would make the download pointless. A build that ships only an interpreter puts it
- * *last*, so a machine that already has a working ultralytics keeps using it rather than
- * being asked to download a second copy of something it has. Either way the bundled one
- * is there as the floor, which is what makes the app work with no Python at all.
+ * The bundled interpreter comes before whatever the machine has: it is the one the AI
+ * packages are downloaded for, so the app behaves the same everywhere.
  */
 async function interpreters(): Promise<string[]> {
   const configured = (await loadSettings()).pythonPath.trim()
-  const bundled = bundledPython() ?? ''
-  const onThisMachine = [
+  const candidates = [
+    configured,
+    process.env.ANNOTATION_HELPER_PYTHON ?? '',
+    bundledPython() ?? '',
     'python',
     'python3',
     'C:\\ProgramData\\anaconda3\\python.exe',
     join(process.env.USERPROFILE ?? '', 'anaconda3', 'python.exe'),
     join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Python', 'Python312', 'python.exe')
-  ]
-  const candidates = [
-    configured,
-    working ?? '',
-    process.env.ANNOTATION_HELPER_PYTHON ?? '',
-    ...(bundledPackages() ? [bundled, ...onThisMachine] : [...onThisMachine, bundled])
   ]
   // Absolute paths are checked on disk; bare names are left to PATH resolution.
   const usable = candidates.filter((c) => c && (!/[\\/]/.test(c) || existsSync(c)))
@@ -116,7 +105,6 @@ async function launch(): Promise<void> {
 
   for (const executable of candidates) {
     if (await tryLaunch(executable)) {
-      working = executable
       status = { available: true, executable }
       return
     }
@@ -130,21 +118,32 @@ async function launch(): Promise<void> {
   )
 }
 
+/**
+ * The downloaded packages are built for the bundled interpreter alone, which also must
+ * not pick up anything else. Any other interpreter keeps the environment it came with.
+ */
+function environment(executable: string): NodeJS.ProcessEnv {
+  const bundled = executable === bundledPython()
+  const paths = bundled
+    ? [backendRoot(), activePackages()]
+    : [backendRoot(), process.env.PYTHONPATH]
+  return {
+    ...process.env,
+    ...(bundled ? isolation(executable) : {}),
+    PYTHONPATH: paths.filter(Boolean).join(delimiter),
+    // Where the sidecar keeps what it derives from the user's models.
+    ANNOTATION_HELPER_CACHE: join(app.getPath('userData'), 'model-cache'),
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1'
+  }
+}
+
 function tryLaunch(executable: string): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let proc: ChildProcessWithoutNullStreams
     try {
       proc = spawn(executable, ['-u', '-m', 'annotation_helper', 'sidecar'], {
-        env: {
-          ...process.env,
-          // The package directories come before the ambient PYTHONPATH so a bundled or
-          // user-installed torch beats whatever the machine happens to have.
-          PYTHONPATH: [backendRoot(), ...packagePaths(), process.env.PYTHONPATH]
-            .filter(Boolean)
-            .join(';'),
-          PYTHONIOENCODING: 'utf-8',
-          PYTHONUTF8: '1'
-        },
+        env: environment(executable),
         windowsHide: true
       })
     } catch {

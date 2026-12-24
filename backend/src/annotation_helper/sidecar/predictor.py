@@ -25,6 +25,7 @@ from typing import Any, Callable
 
 from ..geometry import polygon_area, simplify
 from ..shapes import Box, Polygon, Shape
+from . import accelerator
 from .protocol import ErrorCode, ProtocolError
 
 ProgressFn = Callable[[str, int], None]
@@ -90,7 +91,7 @@ def load_model(path: str):
         ) from exc
 
     try:
-        model = YOLO(str(model_file))
+        model = accelerator.prepare(YOLO(str(model_file)), model_file)
     except Exception as exc:  # ultralytics raises a wide range of types
         raise ProtocolError(ErrorCode.MODEL_LOAD_FAILED, "could not load model", str(exc)) from exc
 

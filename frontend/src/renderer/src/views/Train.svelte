@@ -11,7 +11,7 @@
   import Section from '../lib/components/Section.svelte'
   import PathPicker from '../lib/components/PathPicker.svelte'
   import { t } from '../lib/i18n/index.svelte'
-  import { engineMessage, pythonStatus } from '../lib/state/ai.svelte'
+  import { engineMessage, canDownload, pythonStatus, requirePackages } from '../lib/state/ai.svelte'
   import { datasetSummary } from '../lib/state/dataset.svelte'
   import { patchProject, project } from '../lib/state/project.svelte'
   import { pushToast } from '../lib/state/toast.svelte'
@@ -54,7 +54,7 @@
   }
 
   async function start(): Promise<void> {
-    if (!open) return
+    if (!open || !requirePackages()) return
     const started = await startTraining(open.root)
     if (!started) pushToast('error', t('error_training_failed'))
   }
@@ -144,7 +144,7 @@
           {t('train_cancel')}
         </Button>
       {:else}
-        <Button size="sm" variant="cta" icon="play" disabled={!ready} onclick={start}>
+        <Button size="sm" variant="cta" icon="play" disabled={!ready && !canDownload()} onclick={start}>
           {t('train_start')}
         </Button>
       {/if}

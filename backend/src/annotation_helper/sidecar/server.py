@@ -17,6 +17,7 @@ from .. import __version__
 from ..dataset import health_check, refresh_index, split_dataset
 from ..project import Project
 from ..training.runner import TrainingManager
+from . import accelerator
 from . import predictor
 from .protocol import PROTOCOL_VERSION, ErrorCode, ProtocolError, Request, event, failure, success
 
@@ -123,6 +124,7 @@ def _capabilities(server: Server, request: Request) -> dict[str, Any]:
     first time and turns "nothing happens when I press Predict" into a real message.
     """
     caps = {"predict": False, "train": False, "cuda": False, "pillow": False, "devices": []}
+    caps["accelerator"] = ""
     try:
         import ultralytics  # noqa: F401, PLC0415
 
@@ -141,6 +143,10 @@ def _capabilities(server: Server, request: Request) -> dict[str, Any]:
 
         caps["cuda"] = bool(torch.cuda.is_available())
         caps["devices"] = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
+        if torch.backends.mps.is_available():
+            caps["accelerator"] = "mps"
+        elif accelerator.enabled():
+            caps["accelerator"] = "directml"
     except Exception:
         pass
     return caps

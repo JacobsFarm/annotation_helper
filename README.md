@@ -109,8 +109,21 @@ The `npm` scripts below are less forgiving — they call `python` directly. If i
 your `PATH`, run the backend commands with the full path to the interpreter, for example
 `C:\ProgramData\anaconda3\python.exe -m pytest backend/tests -q`.
 
-Prediction, smart select and training need `ultralytics` and `torch`. Settings installs
-them into the app's own directory (CPU or CUDA), or the CUDA build ships with them.
+Prediction, smart select and training need `ultralytics` and `torch`. No download
+carries them: the app fetches them the first time you use one of those features, or from
+**Settings → AI packages**, picking the set that fits the computer.
+
+| Computer | Set | GPU used for |
+|---|---|---|
+| NVIDIA, driver 580 or newer | CUDA 13 | everything |
+| NVIDIA, driver 560–579, up to the RTX 40 series | CUDA 12.6 | everything |
+| NVIDIA, driver 531–559, up to the RTX 40 series | CUDA 12.1 (PyTorch 2.5) | everything |
+| AMD or Intel on Windows | Windows ML / DirectML | prediction with your own model; training and smart select run on the CPU |
+| Mac with Apple Silicon, macOS 14 or newer | Metal (MPS) | prediction and training |
+| anything else | CPU | — |
+
+The sets are pinned by version and hash in `frontend/python-locks/`. To move to newer
+packages, run `npm run python:lock` in `frontend/` and commit the result.
 
 ## Getting started
 
@@ -132,8 +145,9 @@ bar when there is one: **Download**, then **Restart and update**. Nothing is dow
 or restarted without that click, and your projects, settings and installed AI packages
 stay where they are. **Settings → Updates** checks on request.
 
-The portable exe and the CUDA build also say when there is a new version, but open the
-download page instead of installing it.
+The portable exe and the Mac app also say when there is a new version, but open the
+download page instead of installing it. The Mac app is not signed, so macOS asks for
+approval under **System Settings → Privacy & Security** the first time it is opened.
 
 ### Making a release
 

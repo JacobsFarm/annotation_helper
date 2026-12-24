@@ -8,9 +8,6 @@ directories:
 files:
   - out/**
   - package.json
-  # Read back at run time so an in-app package install uses the same versions and
-  # indexes that CI built the bundled runtime from.
-  - python-runtime.json
 
 # The Python engine ships alongside the app rather than inside the asar, so
 # `python -m annotation_helper sidecar` can import it. `python-service.ts` points
@@ -22,9 +19,11 @@ extraResources:
       - '**/*.py'
   - from: ../backend/pyproject.toml
     to: backend/pyproject.toml
-  # The bundled interpreter, uv, and - in the CUDA build - ultralytics and torch.
-  # `scripts/prepare-python.mjs` fills this; an empty directory is a valid build that
-  # falls back to whatever Python the machine has.
+  # The pinned package lists the app installs from, outside the asar so uv can read them.
+  - from: python-locks
+    to: python-locks
+  # The bundled interpreter and uv. `scripts/prepare-python.mjs` fills this; an empty
+  # directory is a valid build that falls back to whatever Python the machine has.
   - from: runtime
     to: runtime
 
@@ -60,6 +59,14 @@ linux:
   target: AppImage
   category: Graphics
 
+# Apple Silicon only, and unsigned: macOS asks for approval on first start, and a new
+# version is downloaded by hand (see `updater.ts`).
 mac:
-  target: dmg
+  target:
+    - target: dmg
+      arch: arm64
   category: public.app-category.graphics-design
+  identity: null
+  # What the pinned torch needs.
+  minimumSystemVersion: '14.0'
+  artifactName: AnnotationHelper-${version}-mac-arm64.${ext}

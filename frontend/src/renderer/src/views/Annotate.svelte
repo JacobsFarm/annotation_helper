@@ -35,12 +35,14 @@
     undo
   } from '../lib/state/annotations.svelte'
   import {
+    canDownload,
     cancelPredict,
     canPredict,
     engineMessage,
     isPredicting,
     predictCurrent,
-    predictProgress
+    predictProgress,
+    requirePackages
   } from '../lib/state/ai.svelte'
   import { askConfirm, isConfirming } from '../lib/state/confirm.svelte'
   import {
@@ -287,8 +289,13 @@
     if (open) await safeCall(() => api.app.openPath(`${open.root}/${open.paths.input}`))
   }
 
+  /** Why an AI button does not work yet, or what pressing it will do. */
+  function aiHint(): string {
+    return canDownload() ? t('packages_download_hint') : engineMessage()
+  }
+
   async function predict(): Promise<void> {
-    if (entry && ready) await predictCurrent(entry.file)
+    if (entry && ready && requirePackages()) await predictCurrent(entry.file)
   }
 
   function refit(): void {
@@ -408,7 +415,7 @@
         pickTool('polygon')
         break
       case 's':
-        if (canPredict()) pickTool('smart')
+        if (requirePackages()) pickTool('smart')
         break
       case 'g':
         pickTool('erase')
@@ -544,11 +551,13 @@
             variant="ghost"
             icon={button.icon}
             title={button.needsAi && !canPredict()
-              ? engineMessage()
+              ? aiHint()
               : `${t(button.label)} (${button.key})`}
             active={activeTool() === button.id}
-            disabled={button.needsAi === true && !canPredict()}
-            onclick={() => pickTool(button.id, true)}
+            disabled={button.needsAi === true && !canPredict() && !canDownload()}
+            onclick={() => {
+              if (!button.needsAi || requirePackages()) pickTool(button.id, true)
+            }}
           />
         {/each}
       </div>
@@ -794,15 +803,15 @@
           size="sm"
           variant="primary"
           icon="predict"
-          disabled={!canPredict() || !entry}
-          title={canPredict() ? `${t('annotate_predict')} (E)` : engineMessage()}
+          disabled={(!canPredict() && !canDownload()) || !entry}
+          title={canPredict() ? `${t('annotate_predict')} (E)` : aiHint()}
           onclick={predict}
         >
           {t('annotate_predict')}
         </Button>
       {/if}
 
-      <label class="auto" title={canPredict() ? t('annotate_auto_predict_hint') : engineMessage()}>
+      <label class="auto" title={canPredict() ? t('annotate_auto_predict_hint') : aiHint()}>
         <input
           type="checkbox"
           role="switch"

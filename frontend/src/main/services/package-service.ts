@@ -1,11 +1,10 @@
 /**
- * Installing the AI packages from inside the app.
+ * Downloading the AI packages from inside the app.
  *
  * ultralytics and a CUDA torch are about 1.8 GB of wheels - larger than the rest of the
- * application by an order of magnitude - so only the CUDA build ships them. Every other
- * build gets them on request, here, using the same `uv` command and the same
- * `python-runtime.json` that CI used, so an installed set is indistinguishable from a
- * bundled one.
+ * application by an order of magnitude - so no build ships them. They are fetched here,
+ * the first time something needs them: the variant that fits this machine, with every
+ * package pinned by version and hash, and marked ready only once it has been seen to work.
  *
  * Rules this module keeps, all learned from the sidecar next door:
  *
@@ -16,25 +15,40 @@
  *    process has mapped, and a half-replaced torch is worse than no torch.
  *  - Progress is uv's own output, relayed verbatim. A fabricated percentage over a
  *    download this long is a lie the user would eventually catch.
+ *  - A GPU that does not work is a failed install, never a silent fall back to the CPU.
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { app } from 'electron'
 import { ERROR_CODES, type Compute, type PackageStatus } from '@shared/ipc'
 import { ServiceError } from './errors'
+import {
+  cudaBackend,
+  hasDirectMlGpu,
+  parseNvidiaSmi,
+  torchBackend,
+  type Backend,
+  type NvidiaGpu
+} from './gpu'
 import { getStatus, probe, stop } from './python-service'
 import {
-  bundledPackages,
   bundledPython,
   bundledUv,
-  runtimeConfig,
-  userPackages
+  isolation,
+  lockFile,
+  packagesDir,
+  packagesRoot,
+  readyMarker
 } from './runtime-paths'
 
 export type PackageEvent = { line: string } | { done: true; ok: boolean; detail?: string }
 
 const listeners = new Set<(event: PackageEvent) => void>()
 
+let installing = false
+let cancelled = false
 let running: ChildProcess | null = null
 
 export function onPackageEvent(handler: (event: PackageEvent) => void): () => void {
@@ -43,7 +57,7 @@ export function onPackageEvent(handler: (event: PackageEvent) => void): () => vo
 }
 
 export function isInstallingPackages(): boolean {
-  return running !== null
+  return installing
 }
 
 function emit(event: PackageEvent): void {
@@ -51,48 +65,79 @@ function emit(event: PackageEvent): void {
 }
 
 /**
- * Whether an NVIDIA GPU is present.
+ * The NVIDIA card, if a driver answers for one.
  *
  * `nvidia-smi` ships with the driver, so it answers on a machine with a usable GPU and
  * is absent on one without - which is a better question than "is there an NVIDIA card",
  * because a card with no driver cannot run CUDA either.
  */
-function hasNvidiaGpu(): boolean {
+function nvidiaGpu(): NvidiaGpu | null {
   try {
-    return spawnSync('nvidia-smi', ['-L'], { windowsHide: true, timeout: 5000 }).status === 0
+    const result = spawnSync(
+      'nvidia-smi',
+      ['--query-gpu=compute_cap,driver_version', '--format=csv,noheader,nounits'],
+      { windowsHide: true, timeout: 5000, encoding: 'utf-8' }
+    )
+    return result.status === 0 ? parseNvidiaSmi(result.stdout) : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether Windows has a GPU that is not NVIDIA's but that DirectML can drive. */
+async function directMlGpu(): Promise<boolean> {
+  try {
+    const info = (await app.getGPUInfo('basic')) as { gpuDevice?: { vendorId: number }[] }
+    return hasDirectMlGpu((info.gpuDevice ?? []).map((device) => device.vendorId))
   } catch {
     return false
   }
 }
 
-export function packageStatus(): PackageStatus {
+/** What `auto` would install here, before knowing whether the driver is new enough. */
+async function detect(): Promise<Exclude<Compute, 'auto'>> {
+  if (process.platform === 'darwin') return 'mps'
+  if (nvidiaGpu()) return 'cuda'
+  return (await directMlGpu()) ? 'directml' : 'cpu'
+}
+
+async function chooseBackend(compute: Compute): Promise<Backend> {
+  // A Mac has one set: its torch uses the GPU when there is one and the CPU otherwise.
+  if (process.platform === 'darwin') return 'mac'
+  const wanted = compute === 'auto' ? await detect() : compute
+  if (wanted === 'directml' || wanted === 'cpu') return wanted
+
+  const gpu = nvidiaGpu()
+  if (!gpu) throw new ServiceError(ERROR_CODES.gpuMissing, 'no NVIDIA GPU answered')
+  const backend = cudaBackend(gpu)
+  if (!backend) {
+    throw new ServiceError(ERROR_CODES.gpuDriver, 'the NVIDIA driver is too old')
+  }
+  return backend
+}
+
+export async function packageStatus(): Promise<PackageStatus> {
+  const bundled = bundledPython()
+  const { executable } = getStatus()
   return {
     installed: getStatus().capabilities?.predict === true,
-    bundled: bundledPackages() !== null,
-    installing: running !== null,
-    suggested: hasNvidiaGpu() ? 'cuda' : 'cpu',
-    target: userPackages(),
-    runtimeBundled: bundledPython() !== null
+    installing,
+    suggested: await detect(),
+    target: packagesRoot(),
+    // An interpreter of the user's own choosing would not see a download.
+    installable:
+      bundled !== null &&
+      bundledUv() !== null &&
+      (!executable || executable.toLowerCase() === bundled.toLowerCase())
   }
 }
 
-/**
- * Download and install ultralytics and torch. Resolves when the install finishes.
- *
- * `auto` picks CUDA only when a driver answers: a CPU torch is a tenth of the size, and
- * installing 1.8 GB of CUDA libraries on a laptop with no NVIDIA GPU helps nobody.
- */
+/** Download, check and activate the packages. Resolves when all of that is done. */
 export async function installPackages(compute: Compute): Promise<PackageStatus> {
-  if (running) throw new ServiceError(ERROR_CODES.packagesBusy, 'an install is already running')
-  if (bundledPackages()) {
-    throw new ServiceError(ERROR_CODES.packagesBundled, 'this build already ships the packages')
-  }
+  if (installing) throw new ServiceError(ERROR_CODES.packagesBusy, 'an install is already running')
 
   const uv = bundledUv()
-  // The interpreter actually running the engine, not necessarily the bundled one: the
-  // wheels are built per Python version, so installing 3.12 wheels for a machine's 3.11
-  // would produce a directory nothing can import.
-  const python = getStatus().executable ?? bundledPython()
+  const python = bundledPython()
   if (!uv || !python) {
     throw new ServiceError(
       ERROR_CODES.packagesUnavailable,
@@ -100,39 +145,23 @@ export async function installPackages(compute: Compute): Promise<PackageStatus> 
     )
   }
 
-  const config = runtimeConfig()
-  const target = compute === 'auto' ? (hasNvidiaGpu() ? 'cuda' : 'cpu') : compute
-  const index = config.indexes[target]
-  const dir = userPackages()
+  installing = true
+  cancelled = false
+  let failure: string | null
+  try {
+    failure = await install(uv, python, await chooseBackend(compute))
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error)
+    if (error instanceof ServiceError) {
+      emit({ done: true, ok: false, detail: failure })
+      throw error
+    }
+  } finally {
+    installing = false
+  }
 
-  await mkdir(dir, { recursive: true })
-
-  // Windows will not let uv replace a DLL the sidecar has loaded.
+  // Start the engine again, so it picks up what was just installed.
   await stop()
-
-  const args = [
-    'pip',
-    'install',
-    '--python',
-    python,
-    '--target',
-    dir,
-    '--index-url',
-    index,
-    '--extra-index-url',
-    'https://pypi.org/simple',
-    // The best version across both indexes. `torch==2.9.1+cu130` sorts above the plain
-    // PyPI `2.9.1`, so the CUDA wheel wins without a pinned version that would rot.
-    '--index-strategy',
-    'unsafe-best-match',
-    ...config.packages
-  ]
-
-  emit({ line: `${target} install into ${dir}` })
-
-  const failure = await run(uv, args)
-
-  running = null
   await probe()
 
   if (failure) {
@@ -144,12 +173,74 @@ export async function installPackages(compute: Compute): Promise<PackageStatus> 
   return packageStatus()
 }
 
+async function install(uv: string, python: string, backend: Backend): Promise<string | null> {
+  const dir = packagesDir(backend)
+
+  // Windows will not let uv replace a DLL the sidecar has loaded. Without the marker a
+  // sidecar started in the meantime leaves the directory alone.
+  await rm(readyMarker(), { force: true })
+  await stop()
+  await mkdir(dir, { recursive: true })
+
+  emit({ line: `${backend} install into ${dir}` })
+
+  const index = torchBackend(backend)
+  const failure = await run(uv, [
+    'pip',
+    'install',
+    '--no-config',
+    '--python',
+    python,
+    '--target',
+    dir,
+    ...(index ? ['--torch-backend', index] : []),
+    '--require-hashes',
+    '-r',
+    lockFile(backend)
+  ])
+  if (failure) return failure
+
+  emit({ line: 'checking the install' })
+  const broken = await run(python, ['-c', `import torch, ultralytics, PIL${gpuCheck(backend)}`], {
+    ...process.env,
+    ...isolation(python),
+    PYTHONPATH: dir
+  })
+  if (broken) return broken
+
+  await writeFile(readyMarker(), JSON.stringify({ backend }), 'utf-8')
+  await removeOtherSets(dir)
+  return null
+}
+
+/** What has to hold, beyond importing, for a set to count as working. */
+function gpuCheck(backend: Backend): string {
+  if (backend.startsWith('cu')) {
+    return '; assert torch.cuda.is_available(), "CUDA is not available"; torch.ones(1).cuda()'
+  }
+  if (backend === 'directml') {
+    return '; import onnx, onnxruntime; assert "DmlExecutionProvider" in onnxruntime.get_available_providers(), "DirectML is not available"'
+  }
+  return ''
+}
+
+/** Earlier versions and variants are gigabytes nobody will import again. */
+async function removeOtherSets(keep: string): Promise<void> {
+  for (const name of await readdir(packagesRoot())) {
+    const path = join(packagesRoot(), name)
+    if (path === keep || path === readyMarker()) continue
+    await rm(path, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 /** Resolves to null on success, or a short reason on failure. Never rejects. */
-function run(command: string, args: string[]): Promise<string | null> {
+function run(command: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string | null> {
   return new Promise((resolve) => {
+    if (cancelled) return resolve('cancelled')
+
     let child: ChildProcess
     try {
-      child = spawn(command, args, { windowsHide: true })
+      child = spawn(command, args, { windowsHide: true, env })
     } catch (error) {
       resolve(String(error))
       return
@@ -174,12 +265,14 @@ function run(command: string, args: string[]): Promise<string | null> {
 
     child.on('error', (error) => resolve(error.message))
     child.on('exit', (code, signal) => {
-      if (signal) resolve('cancelled')
-      else resolve(code === 0 ? null : `${lastLine} (uv exited with ${code})`)
+      running = null
+      if (signal || cancelled) resolve('cancelled')
+      else resolve(code === 0 ? null : `${lastLine} (exit code ${code})`)
     })
   })
 }
 
 export function cancelInstall(): void {
+  cancelled = true
   running?.kill()
 }

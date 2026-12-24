@@ -296,6 +296,8 @@ export default {
   settings_python_starting: 'The Python engine is starting…',
   settings_python_missing: 'Not available. Prediction, health check, split and training are off.',
   settings_python_cuda: 'GPU: {devices}',
+  settings_python_directml: 'GPU through Windows ML / DirectML for prediction; training uses the CPU.',
+  settings_python_mps: 'Apple GPU (Metal).',
   settings_python_cpu: 'No GPU detected; training will use the CPU.',
   settings_auto_predict: 'Predict automatically when an image loads',
   settings_auto_predict_hint:
@@ -325,20 +327,24 @@ export default {
   // --- AI packages (ultralytics, torch) ---
   packages_title: 'AI packages',
   packages_explainer:
-    'Prediction and training need ultralytics and PyTorch. They are not in this build; installing them here downloads about 1.8 GB for CUDA, or 250 MB for CPU only.',
-  packages_bundled: 'Shipped with this build. Nothing to download.',
+    'Prediction and training need ultralytics and PyTorch. The app downloads them by itself on first use, in the variant that fits this computer. For CUDA that is about 2 GB; the other variants are much smaller.',
   packages_installed: 'Installed.',
   packages_no_runtime:
-    'This build has no bundled interpreter, so packages cannot be installed from here. Install them yourself: pip install ultralytics',
+    'The engine is not running on the bundled Python, so packages cannot be installed from here. Clear the Interpreter field, or install them yourself: pip install ultralytics',
   packages_compute: 'Build',
-  packages_compute_hint: 'CUDA needs an NVIDIA GPU with a current driver.',
+  packages_compute_hint:
+    'CUDA is for NVIDIA. Windows ML / DirectML is for AMD and Intel: prediction uses the GPU, training and smart select the CPU.',
   packages_compute_auto: 'Automatic ({suggested})',
   packages_compute_cuda: 'CUDA (NVIDIA GPU)',
+  packages_compute_directml: 'Windows ML / DirectML (AMD, Intel)',
+  packages_compute_mps: 'Apple GPU (Metal)',
   packages_compute_cpu: 'CPU only',
   packages_install: 'Install',
   packages_reinstall: 'Install again',
   packages_installing: 'Downloading and installing. This takes a while; the app stays usable.',
   packages_done: 'AI packages installed.',
+  packages_downloading: 'Downloading the AI packages first. Progress is shown under Settings; try again when it is done.',
+  packages_download_hint: 'Downloads the AI packages on first use',
   packages_failed: 'The install failed.',
 
   // --- shortcuts (labels for the reference list) ---
@@ -375,7 +381,8 @@ export default {
   error_python_failed: 'The Python engine reported an error.',
   error_missing_dependency: 'The AI packages are missing. Install them under Settings → AI packages.',
   error_packages_unavailable: 'This build cannot install packages by itself.',
-  error_packages_bundled: 'This build already ships the AI packages.',
+  error_gpu_missing: 'No NVIDIA GPU found. Choose CPU only.',
+  error_gpu_driver: 'Update the NVIDIA graphics driver to use the GPU, then try again.',
   error_packages_busy: 'An install is already running.',
   error_packages_failed: 'The AI packages could not be installed.',
   error_update_check_failed: 'Could not check for updates.',

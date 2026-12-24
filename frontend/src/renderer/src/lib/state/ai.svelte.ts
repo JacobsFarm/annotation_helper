@@ -26,6 +26,7 @@ export function pythonStatus(): PythonStatus {
 
 export function setPythonStatus(next: PythonStatus): void {
   status = next
+  void refreshPackages()
 }
 
 export function canPredict(): boolean {
@@ -57,12 +58,12 @@ export function setPredictProgress(nextStage: string, pct: number): void {
 
 export async function refreshStatus(): Promise<void> {
   const next = await safeCall(() => api.ai.status())
-  if (next) status = next
+  if (next) setPythonStatus(next)
 }
 
 export async function restartEngine(): Promise<void> {
   const next = await safeCall(() => api.ai.restart())
-  if (next) status = next
+  if (next) setPythonStatus(next)
 }
 
 export async function predictCurrent(file: string): Promise<void> {
@@ -141,7 +142,7 @@ export async function cancelPredict(): Promise<void> {
 
 // --- the AI packages (ultralytics, torch) -----------------------------------
 //
-// Only the CUDA build ships them; every other build downloads them on request. The log
+// No build ships them; they are downloaded the first time they are needed. The log
 // is uv's own output rather than a percentage, because a fabricated percentage over a
 // 1.8 GB download is a lie the user would eventually catch.
 
@@ -191,6 +192,24 @@ export async function startInstall(compute: Compute): Promise<void> {
   // way, but clear it here too so a rejection before the event still ends the spinner.
   installing = false
   if (result) packages = result
+}
+
+/** AI is off, but only until the packages have been downloaded. */
+export function canDownload(): boolean {
+  return !canPredict() && packages?.installable === true
+}
+
+/**
+ * Called by whatever needs the AI packages. When they are missing this starts the
+ * download and answers no; the action is there to be repeated once it is done.
+ */
+export function requirePackages(): boolean {
+  if (canPredict()) return true
+  if (canDownload()) {
+    pushToast('info', t('packages_downloading'))
+    void startInstall('auto')
+  }
+  return false
 }
 
 export async function cancelInstall(): Promise<void> {

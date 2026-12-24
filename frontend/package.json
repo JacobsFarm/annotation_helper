@@ -18,6 +18,7 @@
     "test:e2e": "node scripts/smoke.mjs",
     "test:watch": "vitest",
     "python:runtime": "node scripts/prepare-python.mjs",
+    "python:lock": "node scripts/lock-python.mjs",
     "dist": "npm run build && electron-builder --win --publish never --config electron-builder.yml"
   },
   "dependencies": {

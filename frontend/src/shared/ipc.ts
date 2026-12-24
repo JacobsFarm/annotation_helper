@@ -29,7 +29,8 @@ export const ERROR_CODES = {
   pythonUnavailable: 'python_unavailable',
   pythonFailed: 'python_failed',
   packagesUnavailable: 'packages_unavailable',
-  packagesBundled: 'packages_bundled',
+  gpuMissing: 'gpu_missing',
+  gpuDriver: 'gpu_driver',
   packagesBusy: 'packages_busy',
   packagesFailed: 'packages_failed',
   updateCheckFailed: 'update_check_failed',
@@ -167,29 +168,29 @@ export interface PythonStatus {
     cuda: boolean
     pillow: boolean
     devices: string[]
+    /** A GPU used without CUDA; empty when there is none. */
+    accelerator: '' | 'mps' | 'directml'
   }
 }
 
 /** Which torch build the AI packages should be, or already are. */
-export type Compute = 'auto' | 'cuda' | 'cpu'
+export type Compute = 'auto' | 'cuda' | 'directml' | 'cpu' | 'mps'
 
 /**
- * The state of the heavy AI packages (ultralytics, torch), which are the one thing the
- * app cannot simply carry in every build: with CUDA they are larger than the rest of the
- * application by an order of magnitude.
+ * The state of the heavy AI packages (ultralytics, torch). No build carries them: with
+ * CUDA they are larger than the rest of the application by an order of magnitude, so the
+ * app downloads them the first time they are needed.
  */
 export interface PackageStatus {
   /** ultralytics imports in the engine, from wherever it lives. */
   installed: boolean
-  /** This build shipped with them; nothing is downloaded and nothing can be removed. */
-  bundled: boolean
   installing: boolean
   /** What a fresh install would choose here, based on whether an NVIDIA GPU answers. */
   suggested: Exclude<Compute, 'auto'>
-  /** The writable directory an in-app install writes to. Shown so it can be inspected. */
+  /** The writable directory downloads go to. Shown so it can be inspected. */
   target: string
-  /** A bundled interpreter is present, so an install needs nothing from the machine. */
-  runtimeBundled: boolean
+  /** A download would be used: the engine runs on the bundled interpreter. */
+  installable: boolean
 }
 
 export interface PredictRequest {

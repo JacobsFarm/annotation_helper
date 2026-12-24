@@ -413,6 +413,8 @@
       <p class="ok">{t('settings_python_ok', { version: status.version ?? '' })}</p>
       {#if status.capabilities?.cuda}
         <p class="muted">{t('settings_python_cuda', { devices: status.capabilities.devices.join(', ') })}</p>
+      {:else if status.capabilities?.accelerator}
+        <p class="muted">{t(`settings_python_${status.capabilities.accelerator}`)}</p>
       {:else}
         <p class="muted">{t('settings_python_cpu')}</p>
       {/if}
@@ -422,20 +424,18 @@
   </Section>
 
   <Section title={t('packages_title')}>
-    {#if packages?.bundled}
-      <p class="ok">{t('packages_bundled')}</p>
-    {:else if packages?.installed}
+    {#if packages?.installed}
       <p class="ok">{t('packages_installed')}</p>
       <p class="mono muted path">{packages?.target}</p>
-    {:else if !packages?.runtimeBundled}
-      <!-- A build without the bundled interpreter has nothing to install into, so it
-           says so rather than offering a button that cannot work. -->
+    {:else if !packages?.installable}
+      <!-- Without the bundled interpreter running the engine a download would go unused,
+           so it says so rather than offering a button that cannot work. -->
       <p class="warn">{t('packages_no_runtime')}</p>
     {:else}
       <p class="muted">{t('packages_explainer')}</p>
     {/if}
 
-    {#if packages && !packages.bundled && packages.runtimeBundled}
+    {#if packages?.installable}
       <div class="grid">
         <Field label={t('packages_compute')} hint={t('packages_compute_hint')}>
           <select
@@ -446,8 +446,11 @@
             <option value="auto">
               {t('packages_compute_auto', { suggested: t(`packages_compute_${packages.suggested}`) })}
             </option>
-            <option value="cuda">{t('packages_compute_cuda')}</option>
-            <option value="cpu">{t('packages_compute_cpu')}</option>
+            {#if packages.suggested !== 'mps'}
+              <option value="cuda">{t('packages_compute_cuda')}</option>
+              <option value="directml">{t('packages_compute_directml')}</option>
+              <option value="cpu">{t('packages_compute_cpu')}</option>
+            {/if}
           </select>
         </Field>
       </div>

@@ -1,32 +1,26 @@
-name: Build Windows
+name: Build
 
-# Every push to main builds the lite exe, so there is always a current download.
-# The CUDA variant is ~1.8 GB of wheels and takes the best part of an hour, so it is
-# built only for a release tag or when asked for by hand.
+# Every push to main builds the downloads, so there is always a current one. No build
+# carries ultralytics or torch: the app downloads them on first use, from the pinned lists
+# in frontend/python-locks. A release tag also checks that each of those lists installs.
 on:
   push:
     branches: [main]
     tags: ['v*', 'V*']
   workflow_dispatch:
-    inputs:
-      cuda:
-        description: 'Also build the CUDA 13.0 variant'
-        type: boolean
-        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-windows-${{ github.ref }}
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  plan:
-    name: Pick variants
+  version:
+    name: Pick the version
     runs-on: ubuntu-latest
     outputs:
-      variants: ${{ steps.pick.outputs.variants }}
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
@@ -36,34 +30,38 @@ jobs:
           fetch-depth: 0
       - id: version
         run: node frontend/scripts/release-version.mjs
-      - id: pick
-        shell: bash
-        run: |
-          # lite     - bundled interpreter, no AI packages. As an installer, which can
-          #            update itself, and as a single portable exe, which cannot.
-          # cuda130  - the same, plus ultralytics and a CUDA 13.0 torch. An installer,
-          #            because a portable exe unpacks itself into %TEMP% on every
-          #            launch and doing that with 4 GB is unusable.
-          lite='{"name":"lite","targets":"nsis portable","ai":"","setup":"setup"}'
-          cuda='{"name":"cuda130","targets":"nsis","ai":"cuda","setup":"cuda130-setup"}'
 
-          if [ "${GITHUB_REF_TYPE}" = tag ] || [ "${{ inputs.cuda }}" = "true" ]; then
-            echo "variants=[$lite,$cuda]" >> "$GITHUB_OUTPUT"
-          else
-            echo "variants=[$lite]" >> "$GITHUB_OUTPUT"
-          fi
-
-  build:
-    name: ${{ matrix.variant.name }}
-    needs: plan
-    runs-on: windows-latest
-    timeout-minutes: 120
+  packages:
+    name: AI packages / ${{ matrix.set }}
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.plan.outputs.variants) }}
-
+        include:
+          - { set: cu130, runner: windows-latest }
+          - { set: cu126, runner: windows-latest }
+          - { set: cu121, runner: windows-latest }
+          - { set: directml, runner: windows-latest }
+          - { set: cpu, runner: windows-latest }
+          - { set: mac, runner: macos-latest }
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/prepare-python.mjs
+        working-directory: frontend
+      - run: node scripts/check-locks.mjs ${{ matrix.set }}
+        working-directory: frontend
+
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps: &start
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -76,11 +74,9 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      # An embeddable Python plus uv, so the app needs nothing from the target machine.
-      # With `--ai` it also downloads ultralytics and torch from the matching PyTorch
-      # index; without it, the app offers to do that on request.
+      # A Python plus uv, so the app needs nothing from the target machine.
       - name: Prepare the bundled Python runtime
-        run: node scripts/prepare-python.mjs ${{ matrix.variant.ai && format('--ai {0}', matrix.variant.ai) || '' }}
+        run: node scripts/prepare-python.mjs
         working-directory: frontend
 
       # Split out of `npm run dist` so a type error and a packaging failure show up as
@@ -95,68 +91,55 @@ jobs:
         shell: bash
         working-directory: frontend
         run: |
-          npx electron-builder --win ${{ matrix.variant.targets }} \
+          npx electron-builder ${{ runner.os == 'Windows' && '--win nsis portable' || '--mac' }} \
             --config electron-builder.yml \
             --publish never \
-            -c.extraMetadata.version='${{ needs.plan.outputs.version }}' \
-            -c.nsis.artifactName='AnnotationHelper-${version}-${{ matrix.variant.setup }}.${ext}'
+            -c.extraMetadata.version='${{ needs.version.outputs.version }}'
 
-      # What gets published goes into `assets`. Only the lite build brings its update
-      # files: `latest.yml` is what installed apps read, and there can be only one.
-      #
-      # A release asset may not exceed 2 GiB. The CUDA build is close to that line and
-      # may cross it, so rather than failing the upload after an hour of work it is split
-      # into volumes that 7-Zip (or Windows' own tar) puts back together.
       - name: Collect the downloads
         shell: bash
         working-directory: frontend
         run: |
           ls -la release
           mkdir assets
-          for file in release/*.exe; do
-            if [ "$(stat -c%s "$file")" -lt 2147483648 ]; then
-              cp "$file" assets/
-            else
-              echo "$file is over the limit; splitting into 1900 MB volumes."
-              # Store, not deflate: the payload is already-compressed wheels, so this
-              # only has to split.
-              7z a -tzip -mx=0 -v1900m "assets/$(basename "$file").zip" "$file"
-            fi
-          done
-          if [ '${{ matrix.variant.name }}' = lite ]; then
-            cp release/*-setup.exe.blockmap release/latest.yml assets/
+          if [ '${{ runner.os }}' = Windows ]; then
+            cp release/*.exe release/*-setup.exe.blockmap release/latest.yml assets/
+          else
+            # latest-mac.yml is how an installed Mac app learns there is a newer version.
+            cp release/*.dmg release/latest-mac.yml assets/
           fi
-          ls -la assets
 
       - uses: actions/upload-artifact@v4
         with:
-          name: annotation-helper-${{ matrix.variant.name }}
+          name: annotation-helper-${{ runner.os }}
           path: frontend/assets/
           if-no-files-found: error
           retention-days: 30
 
       # A rolling prerelease that always points at the newest main build, so there is a
       # stable download link that needs no GitHub login. Deleted and recreated rather
-      # than updated, so the tag follows the commit the assets were built from. Only the
-      # lite variant is built on main, so no two jobs race for it. Installed apps never
-      # look at prereleases, so nobody is updated to this.
+      # than updated, so the tag follows the commit the assets were built from. Installed
+      # apps never look at prereleases, so nobody is updated to this.
       - name: Update the rolling "latest" release
-        if: github.ref == 'refs/heads/main' && matrix.variant.name == 'lite'
+        if: github.ref == 'refs/heads/main'
         shell: bash
         working-directory: frontend
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest assets/*.exe \
-            --target "$GITHUB_SHA" \
-            --prerelease \
-            --title "Latest build (main)" \
-            --notes "Automatic build of \`${GITHUB_SHA:0:7}\`. Take the setup to be offered later releases from inside the app, or the portable exe to run it without installing. Prediction and training need the AI packages: install them in the app under Settings → AI packages."
+          if [ '${{ runner.os }}' = Windows ]; then
+            gh release delete latest --cleanup-tag --yes || true
+            gh release create latest assets/*.exe \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "Latest build (main)" \
+              --notes "Automatic build of \`${GITHUB_SHA:0:7}\`. Windows: take the setup to be offered later releases from inside the app, or the portable exe to run it without installing. macOS (Apple Silicon): the dmg. The AI packages are downloaded by the app the first time you use them."
+          else
+            gh release upload latest assets/*.dmg --clobber
+          fi
 
-      # Everything is uploaded to a draft, and the lite build publishes it. The CUDA build
-      # takes far longer and adds its files whenever it is done, so it cannot hold up an
-      # update, nor can a failure there. A release made by hand on GitHub is reused.
+      # Everything is uploaded to a draft, which the Windows job publishes. A release made
+      # by hand on GitHub is reused.
       - name: Publish tagged release
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
@@ -164,21 +147,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           gh release view "$TAG" >/dev/null 2>&1 ||
             gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes \
               --prerelease="$PRERELEASE"
 
           # The feed goes last: once it is there, apps go looking for the installer.
-          find assets -type f ! -name latest.yml -print0 |
+          find assets -type f ! -name 'latest*.yml' -print0 |
             xargs -0 gh release upload "$TAG" --clobber
+          gh release upload "$TAG" assets/latest*.yml --clobber
 
-          if [ '${{ matrix.variant.name }}' = lite ]; then
-            gh release upload "$TAG" assets/latest.yml --clobber
+          if [ '${{ runner.os }}' = Windows ]; then
             if [ "$PRERELEASE" = true ]; then
               gh release edit "$TAG" --draft=false --prerelease
             else
               gh release edit "$TAG" --draft=false --prerelease=false --latest
             fi
           fi
+
+  macos:
+    name: macOS
+    # After Windows, which creates the releases this adds its files to.
+    needs: [version, windows]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps: *start

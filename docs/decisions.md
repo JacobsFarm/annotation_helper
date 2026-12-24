@@ -41,7 +41,7 @@ interesting part.
 MIT was chosen on the premise that `ultralytics` was an optional extra: imported lazily,
 never bundled, so the repository distributed no AGPL code and inherited no copyleft. That
 premise no longer holds. Settings installs ultralytics and torch into the app's own
-directory, the CUDA build ships them inside the installer, and the model-assisted half of
+directory, and the model-assisted half of
 the app — predict, automatic prediction, smart select, training — is built to use it
 rather than to work without it. A build that carries AGPL code and is designed around it
 is a combined work, so the whole goes out under the same licence.
@@ -118,9 +118,22 @@ The download is checked against the SHA-512 in the release's `latest.yml`. That 
 damaged file, not a hijacked repository: the builds have no code-signing certificate, so
 whoever can publish a release here controls what installed apps are offered.
 
-The portable exe runs from a temporary copy of itself, and the CUDA build carries its
-packages in its own folder. Neither can be replaced by the ordinary installer, so they
-link to the release page.
+The portable exe runs from a temporary copy of itself and macOS only replaces a signed
+app, so both link to the release page.
+
+### AI packages are downloaded, not shipped
+
+No build carries torch. A CUDA build was close to the 2 GB limits of a release asset and
+the installer, could not update itself, and shipped a CPU torch without anyone noticing.
+Instead `package-service.ts` installs one pinned set (`python-locks/`, with hashes) into
+`userData`, in a folder named after the lock, so an app update downloads again only when
+the pins change. A set is marked ready only after it has imported and, for CUDA and
+DirectML, found its GPU; it never falls back to the CPU on its own. The approach follows
+[ai-detector](https://github.com/ESchouten/ai-detector).
+
+PyTorch has no Windows backend for AMD or Intel GPUs, so there `sidecar/accelerator.py`
+exports a `.pt` model to ONNX once and runs it with ONNX Runtime: the GPU maker's Windows
+ML provider where there is one, DirectML otherwise.
 
 ## Standing rules
 

@@ -12,7 +12,6 @@ import electronUpdater from 'electron-updater'
 import { ERROR_CODES, type UpdateStatus } from '@shared/ipc'
 import { isInstallingPackages } from './package-service'
 import { stop } from './python-service'
-import { bundledPackages } from './runtime-paths'
 import { isTrainingActive } from './training-state'
 import { createUpdateService, type UpdateMode, type UpdateService } from './update-service'
 
@@ -20,14 +19,14 @@ const RELEASE_PAGE = 'https://github.com/JacobsFarm/annotation_helper/releases/l
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 
 /**
- * Two builds can see an update but not install it. The portable exe is a single file
- * that runs from a temporary copy of itself. The CUDA build carries gigabytes of
- * packages inside its own folder, which the ordinary installer would remove.
+ * Two builds can see an update but not install it. The portable exe is a single file that
+ * runs from a temporary copy of itself, and macOS only replaces an app that is signed.
  */
 function updateMode(): UpdateMode {
-  if (!app.isPackaged || process.platform !== 'win32') return 'unsupported'
-  if (process.env.PORTABLE_EXECUTABLE_FILE || bundledPackages()) return 'manual'
-  return 'install'
+  if (!app.isPackaged) return 'unsupported'
+  if (process.platform === 'darwin') return 'manual'
+  if (process.platform !== 'win32') return 'unsupported'
+  return process.env.PORTABLE_EXECUTABLE_FILE ? 'manual' : 'install'
 }
 
 const listeners = new Set<(status: UpdateStatus) => void>()

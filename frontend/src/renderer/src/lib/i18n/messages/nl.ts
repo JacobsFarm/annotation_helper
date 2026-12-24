@@ -297,6 +297,8 @@ const nl: Record<keyof typeof en, string> = {
   settings_python_missing:
     'Niet beschikbaar. Voorspellen, controle, splitsen en trainen staan uit.',
   settings_python_cuda: 'GPU: {devices}',
+  settings_python_directml: 'GPU via Windows ML / DirectML voor voorspellen; trainen gebruikt de CPU.',
+  settings_python_mps: 'Apple GPU (Metal).',
   settings_python_cpu: 'Geen GPU gevonden; trainen gebruikt de CPU.',
   settings_auto_predict: 'Automatisch voorspellen zodra een afbeelding inlaadt',
   settings_auto_predict_hint:
@@ -326,20 +328,24 @@ const nl: Record<keyof typeof en, string> = {
   // --- AI-pakketten (ultralytics, torch) ---
   packages_title: 'AI-pakketten',
   packages_explainer:
-    'Voorspellen en trainen hebben ultralytics en PyTorch nodig. Die zitten niet in deze build; ze hier installeren downloadt ongeveer 1,8 GB voor CUDA, of 250 MB voor alleen CPU.',
-  packages_bundled: 'Meegeleverd met deze build. Er hoeft niets gedownload te worden.',
+    'Voorspellen en trainen hebben ultralytics en PyTorch nodig. De app downloadt ze vanzelf bij het eerste gebruik, in de variant die bij deze computer past. Voor CUDA is dat ongeveer 2 GB, de andere varianten zijn veel kleiner.',
   packages_installed: 'Geïnstalleerd.',
   packages_no_runtime:
-    'Deze build heeft geen meegeleverde interpreter, dus pakketten kunnen hier niet geïnstalleerd worden. Installeer ze zelf: pip install ultralytics',
+    'De engine draait niet op de meegeleverde Python, dus pakketten kunnen hier niet geïnstalleerd worden. Maak het veld Interpreter leeg, of installeer ze zelf: pip install ultralytics',
   packages_compute: 'Variant',
-  packages_compute_hint: 'CUDA vereist een NVIDIA-GPU met een actueel stuurprogramma.',
+  packages_compute_hint:
+    'CUDA is voor NVIDIA. Windows ML / DirectML is voor AMD en Intel: voorspellen gebruikt de GPU, trainen en slim selecteren de CPU.',
   packages_compute_auto: 'Automatisch ({suggested})',
   packages_compute_cuda: 'CUDA (NVIDIA-GPU)',
+  packages_compute_directml: 'Windows ML / DirectML (AMD, Intel)',
+  packages_compute_mps: 'Apple GPU (Metal)',
   packages_compute_cpu: 'Alleen CPU',
   packages_install: 'Installeren',
   packages_reinstall: 'Opnieuw installeren',
   packages_installing: 'Bezig met downloaden en installeren. Dit duurt even; de app blijft bruikbaar.',
   packages_done: 'AI-pakketten geïnstalleerd.',
+  packages_downloading: 'De AI-pakketten worden eerst gedownload. De voortgang staat bij Instellingen; probeer het daarna opnieuw.',
+  packages_download_hint: 'Downloadt bij het eerste gebruik de AI-pakketten',
   packages_failed: 'De installatie is mislukt.',
 
   // --- sneltoetsen ---
@@ -377,7 +383,8 @@ const nl: Record<keyof typeof en, string> = {
   error_missing_dependency:
     'De AI-pakketten ontbreken. Installeer ze bij Instellingen → AI-pakketten.',
   error_packages_unavailable: 'Deze build kan zelf geen pakketten installeren.',
-  error_packages_bundled: 'Deze build bevat de AI-pakketten al.',
+  error_gpu_missing: 'Geen NVIDIA-GPU gevonden. Kies Alleen CPU.',
+  error_gpu_driver: 'Werk het NVIDIA-stuurprogramma bij om de GPU te gebruiken, en probeer het opnieuw.',
   error_packages_busy: 'Er loopt al een installatie.',
   error_packages_failed: 'De AI-pakketten konden niet geïnstalleerd worden.',
   error_update_check_failed: 'Controleren op updates is mislukt.',
